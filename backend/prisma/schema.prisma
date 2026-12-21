@@ -1,0 +1,241 @@
+// This is your Prisma schema file,
+// learn more about it in the docs: https://pris.ly/d/prisma-schema
+
+// Get a free hosted Postgres database in seconds: `npx create-db`
+
+generator client {
+  provider = "prisma-client"
+  output   = "../src/generated/prisma"
+}
+
+datasource db {
+  provider = "postgresql"
+}
+
+model Supplier {
+  id                  String    @id @default(uuid())
+  userId              String?   @unique
+  name                String
+  taxId               String?   @unique
+  registrationCountry String    @default("RB")
+  address             String?
+  contactPerson       String?
+  email               String?
+  phone               String?
+  createdAt           DateTime  @default(now())
+  updatedAt           DateTime  @updatedAt
+  deletedAt           DateTime?
+  user                User?     @relation("SupplierAccount", fields: [userId], references: [id], onDelete: SetNull)
+
+  @@index([name])
+  @@index([deletedAt])
+}
+
+model Buyer {
+  id                  String    @id @default(uuid())
+  userId              String?   @unique
+  name                String
+  taxId               String?   @unique
+  registrationCountry String    @default("RB")
+  address             String?
+  contactPerson       String?
+  email               String?
+  phone               String?
+  createdAt           DateTime  @default(now())
+  updatedAt           DateTime  @updatedAt
+  deletedAt           DateTime?
+  user                User?     @relation("BuyerAccount", fields: [userId], references: [id], onDelete: SetNull)
+
+  @@index([name])
+  @@index([deletedAt])
+}
+
+model PositionCategory {
+  id          String             @id @default(uuid())
+  name        String
+  description String
+  iconKey     String             @default("category")
+  parentId    String?
+  createdAt   DateTime           @default(now())
+  updatedAt   DateTime           @updatedAt
+  deletedAt   DateTime?
+  parent      PositionCategory?  @relation("PositionCategoryTree", fields: [parentId], references: [id], onDelete: SetNull)
+  children    PositionCategory[] @relation("PositionCategoryTree")
+  items       PositionItem[]
+
+  @@index([name])
+  @@index([deletedAt])
+  @@index([parentId])
+}
+
+model PositionItem {
+  id         String             @id @default(uuid())
+  categoryId String
+  sourceKey  String?            @unique
+  sourceKind PositionSourceKind @default(MANUAL)
+  sourceFile String?
+  name       String
+  unit       String?
+  attributes Json               @default("{}")
+  createdAt  DateTime           @default(now())
+  updatedAt  DateTime           @updatedAt
+  deletedAt  DateTime?
+  category   PositionCategory   @relation(fields: [categoryId], references: [id], onDelete: Restrict)
+  prices     PositionPrice[]
+
+  @@index([categoryId, deletedAt, name])
+  @@index([name])
+}
+
+model PositionPrice {
+  id               String           @id @default(uuid())
+  itemId           String
+  sourceKey        String?          @unique
+  unit             String
+  currency         PositionCurrency @default(BYN)
+  amount           Decimal          @db.Decimal(14, 2)
+  amountWithVat    Decimal?         @db.Decimal(14, 2)
+  amountWithoutVat Decimal?         @db.Decimal(14, 2)
+  minAmount        Decimal?         @db.Decimal(14, 2)
+  maxAmount        Decimal?         @db.Decimal(14, 2)
+  createdAt        DateTime         @default(now())
+  updatedAt        DateTime         @updatedAt
+  item             PositionItem     @relation(fields: [itemId], references: [id], onDelete: Cascade)
+
+  @@index([itemId, currency, unit])
+}
+
+enum PositionSourceKind {
+  MANUAL
+  PRICE_LIST
+  SITE_REFERENCE
+}
+
+enum PositionCurrency {
+  BYN
+  RUB
+}
+
+enum ProjectAccess {
+  VIEWER
+  EDITOR
+  MANAGER
+}
+
+enum RegistrationType {
+  INDIVIDUAL
+  LEGAL_ENTITY
+}
+
+model User {
+  id                  String           @id @default(uuid())
+  email               String           @unique
+  passwordHash        String
+  fullName            String
+  accountType         RegistrationType @default(INDIVIDUAL)
+  companyName         String?
+  taxId               String?
+  registrationCountry String           @default("RB")
+  phone               String?
+  isActive            Boolean          @default(true)
+  lastLoginAt         DateTime?
+  createdAt           DateTime         @default(now())
+  updatedAt           DateTime         @updatedAt
+  deletedAt           DateTime?
+
+  roles           UserRole[]
+  projects        ProjectMember[]
+  refreshTokens   RefreshToken[]
+  supplierProfile Supplier?       @relation("SupplierAccount")
+  buyerProfile    Buyer?          @relation("BuyerAccount")
+}
+
+model Role {
+  id          String           @id @default(uuid())
+  code        String           @unique
+  name        String
+  isSystem    Boolean          @default(false)
+  users       UserRole[]
+  permissions RolePermission[]
+}
+
+model Permission {
+  id          String           @id @default(uuid())
+  code        String           @unique
+  description String?
+  roles       RolePermission[]
+}
+
+model UserRole {
+  userId String
+  roleId String
+  user   User   @relation(fields: [userId], references: [id], onDelete: Cascade)
+  role   Role   @relation(fields: [roleId], references: [id], onDelete: Cascade)
+
+  @@id([userId, roleId])
+}
+
+model RolePermission {
+  roleId       String
+  permissionId String
+  role         Role       @relation(fields: [roleId], references: [id], onDelete: Cascade)
+  permission   Permission @relation(fields: [permissionId], references: [id], onDelete: Cascade)
+
+  @@id([roleId, permissionId])
+}
+
+model Project {
+  id        String          @id @default(uuid())
+  code      String          @unique
+  name      String
+  createdAt DateTime        @default(now())
+  deletedAt DateTime?
+  members   ProjectMember[]
+}
+
+model ProjectMember {
+  projectId String
+  userId    String
+  access    ProjectAccess @default(VIEWER)
+  project   Project       @relation(fields: [projectId], references: [id], onDelete: Cascade)
+  user      User          @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@id([projectId, userId])
+}
+
+model RefreshToken {
+  id        String    @id @default(uuid())
+  userId    String
+  familyId  String
+  tokenHash String
+  expiresAt DateTime
+  revokedAt DateTime?
+  userAgent String?
+  ip        String?
+  createdAt DateTime  @default(now())
+  user      User      @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@index([userId])
+  @@index([familyId])
+}
+
+model AuditLog {
+  id        BigInt   @id @default(autoincrement())
+  userId    String?
+  action    String
+  entity    String?
+  entityId  String?
+  ip        String?
+  userAgent String?
+  diff      Json?
+  createdAt DateTime @default(now())
+
+  @@index([entity, entityId])
+  @@index([userId, createdAt])
+}
+
+model WarehouseState {
+  id        String   @id
+  data      Json
+  updatedAt DateTime @updatedAt
+}

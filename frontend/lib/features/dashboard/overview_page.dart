@@ -7,7 +7,7 @@ class OverviewPage extends StatelessWidget {
     this.externalRole,
     this.onOpenSuppliers,
     this.onOpenBuyers,
-    this.onOpenPositions,
+    this.onOpenStock,
     super.key,
   });
 
@@ -15,7 +15,7 @@ class OverviewPage extends StatelessWidget {
   final String? externalRole;
   final VoidCallback? onOpenSuppliers;
   final VoidCallback? onOpenBuyers;
-  final VoidCallback? onOpenPositions;
+  final VoidCallback? onOpenStock;
 
   @override
   Widget build(BuildContext context) {
@@ -102,8 +102,8 @@ class OverviewPage extends StatelessWidget {
                             ),
                             const SizedBox(height: 8),
                             Text(
-                              'Экраны проектов и снабжения подготовлены '
-                              'для подключения к backend API.',
+                              'Рабочее пространство подготовлено для '
+                              'подключения проектных процессов.',
                               style: textTheme.bodyMedium?.copyWith(
                                 color: AppColors.slate300,
                               ),
@@ -132,11 +132,6 @@ class OverviewPage extends StatelessWidget {
                     title: 'Проекты',
                     description: 'Проекты и участники',
                   ),
-                  _SectionCard(
-                    icon: Icons.inventory_2_outlined,
-                    title: 'Снабжение',
-                    description: 'Заявки и поставщики',
-                  ),
                   if (onOpenSuppliers != null)
                     _SectionCard(
                       icon: Icons.business_outlined,
@@ -151,12 +146,12 @@ class OverviewPage extends StatelessWidget {
                       description: 'Справочник покупателей',
                       onTap: onOpenBuyers,
                     ),
-                  if (onOpenPositions != null)
+                  if (onOpenStock != null)
                     _SectionCard(
-                      icon: Icons.category_outlined,
-                      title: 'Позиции',
-                      description: 'Глобальный каталог категорий',
-                      onTap: onOpenPositions,
+                      icon: Icons.warehouse_outlined,
+                      title: 'Складской учет',
+                      description: 'Категории товаров и остатки',
+                      onTap: onOpenStock,
                     ),
                 ],
               ),

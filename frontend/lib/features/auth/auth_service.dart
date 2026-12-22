@@ -1,4 +1,5 @@
 import 'dart:convert';
+import 'dart:typed_data';
 
 import 'package:flutter_secure_storage/flutter_secure_storage.dart';
 import 'package:http/http.dart' as http;
@@ -103,6 +104,41 @@ class AuthService {
     return _decodeResponse(response);
   }
 
+  Future<dynamic> apiMultipartRequest(
+    String method,
+    String path, {
+    Map<String, String> fields = const {},
+    Uint8List? fileBytes,
+    String? fileName,
+    String fileField = 'image',
+  }) async {
+    var response = await _sendMultipart(
+      method,
+      path,
+      fields: fields,
+      fileBytes: fileBytes,
+      fileName: fileName,
+      fileField: fileField,
+    );
+    if (response.statusCode == 401) {
+      await _refreshAccessToken();
+      response = await _sendMultipart(
+        method,
+        path,
+        fields: fields,
+        fileBytes: fileBytes,
+        fileName: fileName,
+        fileField: fileField,
+      );
+    }
+    return _decodeResponse(response);
+  }
+
+  String assetUrl(String path) {
+    if (Uri.tryParse(path)?.hasAuthority ?? false) return path;
+    return '$_baseUrl$path';
+  }
+
   Future<ManagedUser> createUser({
     required String email,
     required String fullName,
@@ -201,6 +237,34 @@ class AuthService {
     }
     final request = http.Request(method, _uri(path))..headers.addAll(headers);
     if (body != null) request.body = jsonEncode(body);
+    try {
+      return await http.Response.fromStream(await _client.send(request));
+    } on http.ClientException {
+      throw const AuthException('Не удалось подключиться к серверу.');
+    }
+  }
+
+  Future<http.Response> _sendMultipart(
+    String method,
+    String path, {
+    required Map<String, String> fields,
+    required Uint8List? fileBytes,
+    required String? fileName,
+    required String fileField,
+  }) async {
+    final request = http.MultipartRequest(method, _uri(path));
+    if (_accessToken != null) {
+      request.headers['Authorization'] = 'Bearer $_accessToken';
+    }
+    request.fields.addAll(fields);
+    if (fileBytes != null) {
+      if (fileName == null || fileName.isEmpty) {
+        throw ArgumentError.value(fileName, 'fileName', 'Must not be empty.');
+      }
+      request.files.add(
+        http.MultipartFile.fromBytes(fileField, fileBytes, filename: fileName),
+      );
+    }
     try {
       return await http.Response.fromStream(await _client.send(request));
     } on http.ClientException {

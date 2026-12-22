@@ -15,6 +15,7 @@
 **/coverage/
 **/.dart_tool/
 **/build/
+backend/uploads/
 backend/src/generated/prisma/
 frontend/.flutter-plugins
 frontend/.flutter-plugins-dependencies

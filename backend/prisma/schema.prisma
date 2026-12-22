@@ -13,19 +13,20 @@ datasource db {
 }
 
 model Supplier {
-  id                  String    @id @default(uuid())
-  userId              String?   @unique
+  id                  String         @id @default(uuid())
+  userId              String?        @unique
   name                String
-  taxId               String?   @unique
-  registrationCountry String    @default("RB")
+  taxId               String?        @unique
+  registrationCountry String         @default("RB")
   address             String?
   contactPerson       String?
   email               String?
   phone               String?
-  createdAt           DateTime  @default(now())
-  updatedAt           DateTime  @updatedAt
+  createdAt           DateTime       @default(now())
+  updatedAt           DateTime       @updatedAt
   deletedAt           DateTime?
-  user                User?     @relation("SupplierAccount", fields: [userId], references: [id], onDelete: SetNull)
+  user                User?          @relation("SupplierAccount", fields: [userId], references: [id], onDelete: SetNull)
+  stockReceipts       StockReceipt[]
 
   @@index([name])
   @@index([deletedAt])
@@ -50,70 +51,82 @@ model Buyer {
   @@index([deletedAt])
 }
 
-model PositionCategory {
-  id          String             @id @default(uuid())
+model StockCategory {
+  id          String      @id @default(uuid())
   name        String
+  nameKey     String      @unique
   description String
-  iconKey     String             @default("category")
-  parentId    String?
-  createdAt   DateTime           @default(now())
-  updatedAt   DateTime           @updatedAt
-  deletedAt   DateTime?
-  parent      PositionCategory?  @relation("PositionCategoryTree", fields: [parentId], references: [id], onDelete: SetNull)
-  children    PositionCategory[] @relation("PositionCategoryTree")
-  items       PositionItem[]
-
-  @@index([name])
-  @@index([deletedAt])
-  @@index([parentId])
+  imageUrl    String
+  createdAt   DateTime    @default(now())
+  updatedAt   DateTime    @updatedAt
+  items       StockItem[]
 }
 
-model PositionItem {
-  id         String             @id @default(uuid())
-  categoryId String
-  sourceKey  String?            @unique
-  sourceKind PositionSourceKind @default(MANUAL)
-  sourceFile String?
-  name       String
-  unit       String?
-  attributes Json               @default("{}")
-  createdAt  DateTime           @default(now())
-  updatedAt  DateTime           @updatedAt
-  deletedAt  DateTime?
-  category   PositionCategory   @relation(fields: [categoryId], references: [id], onDelete: Restrict)
-  prices     PositionPrice[]
+model StockWarehouse {
+  id              String         @id @default(uuid())
+  number          String         @unique
+  address         String
+  storekeeperName String
+  phone           String
+  createdAt       DateTime       @default(now())
+  updatedAt       DateTime       @updatedAt
+  deletedAt       DateTime?
+  receipts        StockReceipt[]
+  balances        StockBalance[]
 
-  @@index([categoryId, deletedAt, name])
-  @@index([name])
+  @@index([deletedAt, number])
 }
 
-model PositionPrice {
-  id               String           @id @default(uuid())
-  itemId           String
-  sourceKey        String?          @unique
-  unit             String
-  currency         PositionCurrency @default(BYN)
-  amount           Decimal          @db.Decimal(14, 2)
-  amountWithVat    Decimal?         @db.Decimal(14, 2)
-  amountWithoutVat Decimal?         @db.Decimal(14, 2)
-  minAmount        Decimal?         @db.Decimal(14, 2)
-  maxAmount        Decimal?         @db.Decimal(14, 2)
-  createdAt        DateTime         @default(now())
-  updatedAt        DateTime         @updatedAt
-  item             PositionItem     @relation(fields: [itemId], references: [id], onDelete: Cascade)
+model StockItem {
+  id             String         @id @default(uuid())
+  identityKey    String         @unique
+  categoryId     String
+  name           String
+  unit           String
+  quantity       Decimal        @default(0) @db.Decimal(14, 3)
+  attributes     Json           @default("{}")
+  attributeUnits Json           @default("{}")
+  createdAt      DateTime       @default(now())
+  updatedAt      DateTime       @updatedAt
+  category       StockCategory  @relation(fields: [categoryId], references: [id], onDelete: Restrict)
+  receipts       StockReceipt[]
+  balances       StockBalance[]
 
-  @@index([itemId, currency, unit])
+  @@index([categoryId, name])
 }
 
-enum PositionSourceKind {
-  MANUAL
-  PRICE_LIST
-  SITE_REFERENCE
+model StockBalance {
+  id          String         @id @default(uuid())
+  itemId      String
+  warehouseId String
+  quantity    Decimal        @default(0) @db.Decimal(14, 3)
+  updatedAt   DateTime       @updatedAt
+  item        StockItem      @relation(fields: [itemId], references: [id], onDelete: Restrict)
+  warehouse   StockWarehouse @relation(fields: [warehouseId], references: [id], onDelete: Restrict)
+
+  @@unique([itemId, warehouseId])
+  @@index([warehouseId])
 }
 
-enum PositionCurrency {
-  BYN
-  RUB
+model StockReceipt {
+  id             String         @id @default(uuid())
+  itemId         String
+  supplierId     String
+  warehouseId    String
+  quantity       Decimal        @db.Decimal(14, 3)
+  contractNumber String         @default("")
+  deliveryDate   DateTime       @db.Date
+  vehicleNumber  String         @default("")
+  driverName     String         @default("")
+  ttnCmr         String         @default("")
+  createdAt      DateTime       @default(now())
+  item           StockItem      @relation(fields: [itemId], references: [id], onDelete: Restrict)
+  supplier       Supplier       @relation(fields: [supplierId], references: [id], onDelete: Restrict)
+  warehouse      StockWarehouse @relation(fields: [warehouseId], references: [id], onDelete: Restrict)
+
+  @@index([itemId, createdAt])
+  @@index([supplierId, deliveryDate])
+  @@index([warehouseId, deliveryDate])
 }
 
 enum ProjectAccess {
@@ -232,10 +245,4 @@ model AuditLog {
 
   @@index([entity, entityId])
   @@index([userId, createdAt])
-}
-
-model WarehouseState {
-  id        String   @id
-  data      Json
-  updatedAt DateTime @updatedAt
 }

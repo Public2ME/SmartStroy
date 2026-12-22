@@ -35,6 +35,8 @@ $ pnpm install
 
 The `start`, `start:dev`, `start:debug`, and `start:prod` commands apply pending Prisma migrations before starting the backend. The Prisma CLI is installed as a production dependency so this also works in production.
 
+The pending cleanup migration drops the former positions, stock/shipment, and warehouse tables and removes position permissions, permanently deleting their records.
+
 To add tables or change the schema, create a migration first:
 
 ```bash
@@ -55,21 +57,19 @@ node -e "console.log(require('node:crypto').randomBytes(48).toString('base64url'
 
 Authentication endpoints are `POST /auth/register`, `POST /auth/login`, `POST /auth/refresh`, `POST /auth/logout`, and `GET /auth/me`. Public registration accepts an individual or legal-entity profile and creates an inactive account without a role. An administrator must assign a role and activate the account through user management before it can sign in. User management is available at `GET /users`, `POST /users`, `PATCH /users/:id`, and `PATCH /users/:id/status`; it requires the `user:manage` permission.
 
-## Warehouse accounting
-
-The authenticated warehouse API uses the `WarehouseState` PostgreSQL table. The first request initializes the inventory with the 80 per-piece records from the supplied retail warehouse HTML file; subsequent requests read and update the shared state transactionally.
+## Suppliers and buyers
 
 - `GET /suppliers` lists active suppliers; `POST /suppliers` creates one; `PATCH /suppliers/:id` updates it; `DELETE /suppliers/:id` removes it from the directory without erasing its record. Fields: `name`, `taxId`, `registrationCountry` (`RB` or `RU`), `address`, `contactPerson`, `email`, and `phone`. Reading requires `supplier:read`; changes require `supplier:write`.
 - `GET /buyers` lists active buyers; `POST /buyers` creates one; `PATCH /buyers/:id` updates it; `DELETE /buyers/:id` removes it from the directory without erasing its record. It uses the same fields and requires `buyer:read` or `buyer:write`.
-- Assigning `SUPPLIER` or `BUYER` to a user creates or updates the linked directory record in the same database transaction. Changing between these roles archives the former linked directory record while preserving its history. Run `pnpm run db:seed` after migrations to add those roles and buyer permissions.
-- `GET /warehouse?month=YYYY-MM` returns pipe inventory, shipment and incoming journals, consumable balances and movements, and that month's salary records/bases.
-- `POST /warehouse/incoming` receives a batch with `date`, `supplier`, `doc`, `diam`, `wall`, and a `lengths` array.
-- `POST /warehouse/shipments` records a full or partial pipe shipment and its customer, transport, document, cut, gas, and financial details. The server checks remaining pipe length and available oxygen/propane stock.
-- `PATCH /warehouse/pipes/:id` updates pipe properties and status.
-- `POST /warehouse/consumables/movements` records a material receipt or write-off. A write-off cannot make the balance negative.
-- `PUT /warehouse/salary/:month` saves the month's salary bases and employee records.
+- Assigning `SUPPLIER` or `BUYER` to a user creates or updates the linked directory record in the same database transaction. Changing between these roles archives the former linked directory record while preserving its history. Run `pnpm run db:seed` after migrations to add those roles and the buyer/stock permissions.
 
-The new migration is applied by the existing `start`, `start:dev`, and `start:prod` scripts. Restart an already-running backend process after deploying these changes.
+## Stock accounting
+
+- `GET /stock/categories` lists categories; `POST /stock/categories` creates one with multipart fields `name`, `description`, and image file field `image`. `PATCH /stock/categories/:id` updates its text and optionally replaces the image; `DELETE /stock/categories/:id` deletes an empty category.
+- `GET /stock/categories/:id/items` lists products, total quantities, and warehouse balances. Products support `POST /stock/categories/:id/items`, `PATCH /stock/items/:id`, and `DELETE /stock/items/:id`; products with stock or receipt history cannot be deleted. Product parameters may include an optional unit of measurement.
+- `POST /stock/receipts` receives an invoice header and an `items` array of 1–100 product lines; each line has its own `categoryId`. Supplier, warehouse, contract, delivery date, vehicle, driver, and TTN/CMR are shared by all lines. The request creates or updates each product in its selected category, increments its warehouse balance, and saves all lines in one transaction. The former single-item request shape remains supported.
+- `GET /stock/suppliers` and `GET /stock/warehouses` supply receipt form options. Warehouses support `POST`, `PATCH /stock/warehouses/:id`, and `DELETE /stock/warehouses/:id`; warehouses with receipt history cannot be deleted.
+- Reading requires `stock:read`; changes require `stock:write`. Category image uploads accept PNG, JPG, or WEBP up to 5 MB. Files are stored under `uploads/stock-categories` (or `STOCK_UPLOAD_DIR/stock-categories`) and served from `/uploads/stock-categories/`. Production deployments must persist that directory using a volume.
 
 ## Compile and run the project
 

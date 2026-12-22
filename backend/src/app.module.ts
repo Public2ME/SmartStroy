@@ -5,10 +5,9 @@ import { AppService } from './app.service.js';
 import { PrismaModule } from './prisma/prisma.module.js';
 import { AuthModule } from './auth/auth.module.js';
 import { UsersModule } from './users/users.module.js';
-import { WarehouseModule } from './warehouse/warehouse.module.js';
 import { SuppliersModule } from './suppliers/suppliers.module.js';
 import { BuyersModule } from './buyers/buyers.module.js';
-import { PositionsModule } from './positions/positions.module.js';
+import { StockModule } from './stock/stock.module.js';
 
 export const { ObserveModule, ObserveInstrument } = createObserveModule();
 
@@ -25,10 +24,9 @@ export const { ObserveModule, ObserveInstrument } = createObserveModule();
     PrismaModule,
     AuthModule,
     UsersModule,
-    WarehouseModule,
     SuppliersModule,
     BuyersModule,
-    PositionsModule,
+    StockModule,
   ],
   controllers: [AppController],
   providers: [AppService],

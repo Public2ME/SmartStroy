@@ -6,8 +6,7 @@ import 'package:smartstroy_frontend/features/shared/placeholder_page.dart';
 import 'package:smartstroy_frontend/features/users/users_page.dart';
 import 'package:smartstroy_frontend/features/suppliers/suppliers_page.dart';
 import 'package:smartstroy_frontend/features/buyers/buyers_page.dart';
-import 'package:smartstroy_frontend/features/positions/positions_page.dart';
-import 'package:smartstroy_frontend/features/warehouse/warehouse_page.dart';
+import 'package:smartstroy_frontend/features/stock/stock_page.dart';
 
 class AppShell extends StatefulWidget {
   const AppShell({
@@ -39,23 +38,11 @@ class _AppShellState extends State<AppShell> {
       selectedIcon: Icons.space_dashboard,
     ),
     if (!_isExternalAccount &&
-        widget.currentUser.permissions.contains('position:read'))
+        widget.currentUser.permissions.contains('project:read'))
       const _AppDestination(
         label: 'Проекты',
         icon: Icons.folder_outlined,
         selectedIcon: Icons.folder,
-      ),
-    if (!_isExternalAccount)
-      const _AppDestination(
-        label: 'Снабжение',
-        icon: Icons.inventory_2_outlined,
-        selectedIcon: Icons.inventory_2,
-      ),
-    if (!_isExternalAccount)
-      const _AppDestination(
-        label: 'Позиции',
-        icon: Icons.category_outlined,
-        selectedIcon: Icons.category,
       ),
     if (!_isExternalAccount &&
         widget.currentUser.permissions.contains('supplier:read'))
@@ -70,6 +57,13 @@ class _AppShellState extends State<AppShell> {
         label: 'Покупатели',
         icon: Icons.person_search_outlined,
         selectedIcon: Icons.person_search,
+      ),
+    if (!_isExternalAccount &&
+        widget.currentUser.permissions.contains('stock:read'))
+      const _AppDestination(
+        label: 'Складской учет',
+        icon: Icons.warehouse_outlined,
+        selectedIcon: Icons.warehouse,
       ),
     if (!_isExternalAccount && widget.currentUser.canManageUsers)
       const _AppDestination(
@@ -88,20 +82,14 @@ class _AppShellState extends State<AppShell> {
           ?.name,
       onOpenSuppliers: _destinationAction('Поставщики'),
       onOpenBuyers: _destinationAction('Покупатели'),
-      onOpenPositions: _destinationAction('Позиции'),
+      onOpenStock: _destinationAction('Складской учет'),
     ),
-    if (!_isExternalAccount)
+    if (!_isExternalAccount &&
+        widget.currentUser.permissions.contains('project:read'))
       PlaceholderPage(
         title: 'Проекты',
         description: 'Подключение списка проектов',
         icon: Icons.folder_outlined,
-      ),
-    if (!_isExternalAccount) WarehousePage(authService: widget.authService),
-    if (!_isExternalAccount &&
-        widget.currentUser.permissions.contains('position:read'))
-      PositionsPage(
-        authService: widget.authService,
-        canWrite: widget.currentUser.permissions.contains('position:write'),
       ),
     if (!_isExternalAccount &&
         widget.currentUser.permissions.contains('supplier:read'))
@@ -114,6 +102,12 @@ class _AppShellState extends State<AppShell> {
       BuyersPage(
         authService: widget.authService,
         canWrite: widget.currentUser.permissions.contains('buyer:write'),
+      ),
+    if (!_isExternalAccount &&
+        widget.currentUser.permissions.contains('stock:read'))
+      StockPage(
+        authService: widget.authService,
+        canWrite: widget.currentUser.permissions.contains('stock:write'),
       ),
     if (!_isExternalAccount && widget.currentUser.canManageUsers)
       UsersPage(authService: widget.authService),

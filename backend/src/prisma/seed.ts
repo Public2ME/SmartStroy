@@ -1,8 +1,7 @@
 import 'dotenv/config';
-import { readFile } from 'node:fs/promises';
 import { PrismaPg } from '@prisma/adapter-pg';
 import * as argon2 from 'argon2';
-import { Prisma, PrismaClient } from '../generated/prisma/client.js';
+import { PrismaClient } from '../generated/prisma/client.js';
 import { requiredEnv } from './required-env.js';
 
 const databaseUrl = requiredEnv('DATABASE_URL');
@@ -12,30 +11,6 @@ const adminPassword = requiredEnv('SEED_ADMIN_PASSWORD');
 const prisma = new PrismaClient({
   adapter: new PrismaPg({ connectionString: databaseUrl }),
 });
-
-interface ImportedPositionPrice {
-  id: string;
-  sourceKey: string;
-  unit: string;
-  currency: 'BYN' | 'RUB';
-  amount: string;
-  amountWithVat: string | null;
-  amountWithoutVat: string | null;
-  minAmount: string | null;
-  maxAmount: string | null;
-}
-
-interface ImportedPositionItem {
-  id: string;
-  categoryId: string;
-  sourceKey: string;
-  sourceKind: 'MANUAL' | 'PRICE_LIST' | 'SITE_REFERENCE';
-  sourceFile: string;
-  name: string;
-  unit: string | null;
-  attributes: Prisma.InputJsonValue;
-  prices: ImportedPositionPrice[];
-}
 
 const PERMISSIONS = [
   'user:manage',
@@ -47,8 +22,8 @@ const PERMISSIONS = [
   'supplier:write',
   'buyer:read',
   'buyer:write',
-  'position:read',
-  'position:write',
+  'stock:read',
+  'stock:write',
   'requisition:create',
   'requisition:approve',
   'po:create',
@@ -65,7 +40,8 @@ const ROLES: Record<string, { name: string; perms: string[] | 'all' }> = {
       'project:read',
       'supplier:read',
       'buyer:read',
-      'position:read',
+      'stock:read',
+      'stock:write',
       'requisition:create',
       'receipt:create',
     ],
@@ -78,8 +54,8 @@ const ROLES: Record<string, { name: string; perms: string[] | 'all' }> = {
       'supplier:write',
       'buyer:read',
       'buyer:write',
-      'position:read',
-      'position:write',
+      'stock:read',
+      'stock:write',
       'requisition:create',
       'po:create',
       'receipt:create',
@@ -91,7 +67,7 @@ const ROLES: Record<string, { name: string; perms: string[] | 'all' }> = {
       'project:read',
       'supplier:read',
       'buyer:read',
-      'position:read',
+      'stock:read',
       'requisition:approve',
       'po:approve',
     ],
@@ -102,7 +78,7 @@ const ROLES: Record<string, { name: string; perms: string[] | 'all' }> = {
       'project:read',
       'supplier:read',
       'buyer:read',
-      'position:read',
+      'stock:read',
       'invoice:approve',
     ],
   },
@@ -153,41 +129,6 @@ async function main() {
     update: {},
     create: { userId: admin.id, roleId: adminRole.id },
   });
-
-  const assortment = JSON.parse(
-    await readFile(
-      new URL(
-        '../../prisma/seed-data/position-assortment.json',
-        import.meta.url,
-      ),
-      'utf8',
-    ),
-  ) as ImportedPositionItem[];
-  await prisma.$transaction(
-    async (transaction) => {
-      await transaction.positionItem.deleteMany({
-        where: { sourceKind: { in: ['PRICE_LIST', 'SITE_REFERENCE'] } },
-      });
-      await transaction.positionItem.createMany({
-        data: assortment.map((item) => ({
-          id: item.id,
-          categoryId: item.categoryId,
-          sourceKey: item.sourceKey,
-          sourceKind: item.sourceKind,
-          sourceFile: item.sourceFile,
-          name: item.name,
-          unit: item.unit,
-          attributes: item.attributes,
-        })),
-      });
-      await transaction.positionPrice.createMany({
-        data: assortment.flatMap((item) =>
-          item.prices.map((price) => ({ ...price, itemId: item.id })),
-        ),
-      });
-    },
-    { maxWait: 10_000, timeout: 60_000 },
-  );
 }
 
 try {

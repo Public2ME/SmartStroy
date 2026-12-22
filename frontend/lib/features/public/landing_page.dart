@@ -41,7 +41,7 @@ class LandingPage extends StatelessWidget {
                       ),
                       const SizedBox(height: 10),
                       Text(
-                        'Рабочее пространство для учета, снабжения и контроля объектов.',
+                        'Рабочее пространство для проектов, команд и контроля объектов.',
                         textAlign: TextAlign.center,
                         style: Theme.of(context).textTheme.bodyLarge
                             ?.copyWith(color: AppColors.slate600),
@@ -131,7 +131,7 @@ class LandingPage extends StatelessWidget {
         const SizedBox(height: 16),
         const Text(
           'SmartStroy объединяет команду и процессы на одной платформе — '
-          'от учета материалов до контроля поставок.',
+          'от планирования проектов до контроля задач.',
           style: TextStyle(
             color: Color(0xFFCBD5E1),
             fontSize: 16,
@@ -207,14 +207,9 @@ class LandingPage extends StatelessWidget {
   Widget _features(bool isWide) {
     const items = [
       (
-        Icons.inventory_2_outlined,
-        'Учет материалов',
-        'Остатки, поступления и движение материалов в одном месте.',
-      ),
-      (
-        Icons.local_shipping_outlined,
-        'Снабжение и поставки',
-        'Прозрачная работа с поставщиками и снабжением объектов.',
+        Icons.folder_outlined,
+        'Работа с проектами',
+        'Объекты, задачи и участники команды в одном пространстве.',
       ),
       (
         Icons.analytics_outlined,
@@ -226,7 +221,7 @@ class LandingPage extends StatelessWidget {
     return LayoutBuilder(
       builder: (context, constraints) {
         final cardWidth = isWide
-            ? (constraints.maxWidth - 32) / 3
+            ? (constraints.maxWidth - 16) / 2
             : constraints.maxWidth;
         return Wrap(
           spacing: 16,
@@ -340,15 +335,15 @@ class _WorkspacePreview extends StatelessWidget {
         ),
         const SizedBox(height: 20),
         const _PreviewMetric(
-          icon: Icons.warehouse_outlined,
-          label: 'Складской учет',
-          value: 'Материалы под контролем',
+          icon: Icons.folder_outlined,
+          label: 'Проекты',
+          value: 'Статус и участники объектов',
         ),
         const SizedBox(height: 12),
         const _PreviewMetric(
-          icon: Icons.receipt_long_outlined,
-          label: 'Поставки',
-          value: 'Понятный статус операций',
+          icon: Icons.groups_outlined,
+          label: 'Команда',
+          value: 'Общая картина работы',
         ),
         const SizedBox(height: 16),
         ClipRRect(

@@ -1,0 +1,2 @@
+ALTER TABLE "StockItem"
+ADD COLUMN "attributeUnits" JSONB NOT NULL DEFAULT '{}';

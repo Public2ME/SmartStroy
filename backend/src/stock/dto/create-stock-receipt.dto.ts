@@ -28,6 +28,11 @@ export const stockUnits = [
   'м²',
   'м³',
   'компл.',
+  'упак.',
+  'мешок',
+  'лист',
+  'рул.',
+  'пара',
 ] as const;
 
 export class StockReceiptLineDto {

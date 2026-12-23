@@ -8,6 +8,7 @@ class OverviewPage extends StatelessWidget {
     this.onOpenSuppliers,
     this.onOpenBuyers,
     this.onOpenStock,
+    this.onOpenShipments,
     super.key,
   });
 
@@ -16,6 +17,7 @@ class OverviewPage extends StatelessWidget {
   final VoidCallback? onOpenSuppliers;
   final VoidCallback? onOpenBuyers;
   final VoidCallback? onOpenStock;
+  final VoidCallback? onOpenShipments;
 
   @override
   Widget build(BuildContext context) {
@@ -152,6 +154,13 @@ class OverviewPage extends StatelessWidget {
                       title: 'Складской учет',
                       description: 'Категории товаров и остатки',
                       onTap: onOpenStock,
+                    ),
+                  if (onOpenShipments != null)
+                    _SectionCard(
+                      icon: Icons.local_shipping_outlined,
+                      title: 'Отгрузки',
+                      description: 'Оформление и журнал отгрузок',
+                      onTap: onOpenShipments,
                     ),
                 ],
               ),

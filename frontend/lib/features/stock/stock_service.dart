@@ -1,5 +1,3 @@
-import 'dart:typed_data';
-
 import 'package:smartstroy_frontend/features/auth/auth_service.dart';
 import 'package:smartstroy_frontend/features/stock/stock_models.dart';
 
@@ -16,15 +14,11 @@ class StockService {
   Future<void> createCategory({
     required String name,
     required String description,
-    required Uint8List imageBytes,
-    required String fileName,
   }) async {
-    await _authService.apiMultipartRequest(
+    await _authService.apiRequest(
       'POST',
       '/stock/categories',
-      fields: {'name': name, 'description': description},
-      fileBytes: imageBytes,
-      fileName: fileName,
+      body: {'name': name, 'description': description},
     );
   }
 
@@ -32,15 +26,11 @@ class StockService {
     required String id,
     required String name,
     required String description,
-    Uint8List? imageBytes,
-    String? fileName,
   }) async {
-    await _authService.apiMultipartRequest(
+    await _authService.apiRequest(
       'PATCH',
       '/stock/categories/${Uri.encodeComponent(id)}',
-      fields: {'name': name, 'description': description},
-      fileBytes: imageBytes,
-      fileName: fileName,
+      body: {'name': name, 'description': description},
     );
   }
 
@@ -113,6 +103,27 @@ class StockService {
 
   Future<void> receive(Map<String, Object?> data) async {
     await _authService.apiRequest('POST', '/stock/receipts', body: data);
+  }
+
+  Future<void> issue(Map<String, Object?> data) async {
+    await _authService.apiRequest('POST', '/stock/issues', body: data);
+  }
+
+  Future<List<StockShipmentItemOption>> listShipmentItems() async {
+    final response = await _authService.apiRequest(
+      'GET',
+      '/stock/shipment-items',
+    );
+    return _parseList(response, StockShipmentItemOption.fromJson);
+  }
+
+  Future<List<StockShipmentRecord>> listShipments() async {
+    final response = await _authService.apiRequest('GET', '/stock/shipments');
+    return _parseList(response, StockShipmentRecord.fromJson);
+  }
+
+  Future<void> createShipment(Map<String, Object?> data) async {
+    await _authService.apiRequest('POST', '/stock/shipments', body: data);
   }
 
   List<T> _parseList<T>(dynamic response, T Function(StockJson) fromJson) {

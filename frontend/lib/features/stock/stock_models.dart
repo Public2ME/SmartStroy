@@ -48,6 +48,148 @@ class StockWarehouseRecord {
   final String phone;
 }
 
+class StockShipmentItemOption {
+  const StockShipmentItemOption({
+    required this.id,
+    required this.name,
+    required this.unit,
+    required this.categoryName,
+    required this.warehouseQuantities,
+  });
+
+  factory StockShipmentItemOption.fromJson(StockJson json) {
+    final balances = (json['balances'] as List?) ?? const [];
+    return StockShipmentItemOption(
+      id: json['id']?.toString() ?? '',
+      name: json['name']?.toString() ?? '',
+      unit: json['unit']?.toString() ?? '',
+      categoryName: json['categoryName']?.toString() ?? '',
+      warehouseQuantities: {
+        for (final balance in balances.whereType<Map>())
+          balance['warehouseId']?.toString() ?? '':
+              balance['quantity']?.toString() ?? '0',
+      }..remove(''),
+    );
+  }
+
+  final String id;
+  final String name;
+  final String unit;
+  final String categoryName;
+  final Map<String, String> warehouseQuantities;
+
+  double availableAt(String warehouseId) =>
+      double.tryParse(warehouseQuantities[warehouseId] ?? '') ?? 0;
+}
+
+class StockShipmentLineRecord {
+  const StockShipmentLineRecord({
+    required this.itemName,
+    required this.unit,
+    required this.quantity,
+    required this.unitPrice,
+    required this.lineTotal,
+  });
+
+  factory StockShipmentLineRecord.fromJson(StockJson json) =>
+      StockShipmentLineRecord(
+        itemName: json['itemName']?.toString() ?? '',
+        unit: json['unit']?.toString() ?? '',
+        quantity: json['quantity']?.toString() ?? '0',
+        unitPrice: json['unitPrice']?.toString() ?? '0',
+        lineTotal: json['lineTotal']?.toString() ?? '0',
+      );
+
+  final String itemName;
+  final String unit;
+  final String quantity;
+  final String unitPrice;
+  final String lineTotal;
+}
+
+class StockShipmentDocumentRecord {
+  const StockShipmentDocumentRecord({
+    required this.type,
+    required this.number,
+    required this.documentDate,
+  });
+
+  factory StockShipmentDocumentRecord.fromJson(StockJson json) =>
+      StockShipmentDocumentRecord(
+        type: json['type']?.toString() ?? '',
+        number: json['number']?.toString() ?? '',
+        documentDate: json['documentDate']?.toString() ?? '',
+      );
+
+  final String type;
+  final String number;
+  final String documentDate;
+}
+
+class StockShipmentRecord {
+  const StockShipmentRecord({
+    required this.id,
+    required this.shipmentDate,
+    required this.counterpartyType,
+    required this.counterpartyName,
+    required this.counterpartyUnp,
+    required this.counterpartyAddress,
+    required this.counterpartyPhone,
+    required this.warehouseNumber,
+    required this.storekeeperName,
+    required this.vehicleNumber,
+    required this.driverName,
+    required this.currency,
+    required this.totalAmount,
+    required this.lines,
+    required this.documents,
+  });
+
+  factory StockShipmentRecord.fromJson(StockJson json) {
+    final lines = (json['lines'] as List?) ?? const [];
+    final documents = (json['documents'] as List?) ?? const [];
+    return StockShipmentRecord(
+      id: json['id']?.toString() ?? '',
+      shipmentDate: json['shipmentDate']?.toString().substring(0, 10) ?? '',
+      counterpartyType: json['counterpartyType']?.toString() ?? '',
+      counterpartyName: json['counterpartyName']?.toString() ?? '',
+      counterpartyUnp: json['counterpartyUnp']?.toString() ?? '',
+      counterpartyAddress: json['counterpartyAddress']?.toString() ?? '',
+      counterpartyPhone: json['counterpartyPhone']?.toString() ?? '',
+      warehouseNumber: json['warehouseNumber']?.toString() ?? '',
+      storekeeperName: json['storekeeperName']?.toString() ?? '',
+      vehicleNumber: json['vehicleNumber']?.toString() ?? '',
+      driverName: json['driverName']?.toString() ?? '',
+      currency: json['currency']?.toString() ?? 'BYN',
+      totalAmount: json['totalAmount']?.toString() ?? '0',
+      lines: [
+        for (final line in lines.whereType<Map<String, dynamic>>())
+          StockShipmentLineRecord.fromJson(line),
+      ],
+      documents: [
+        for (final document in documents.whereType<Map<String, dynamic>>())
+          StockShipmentDocumentRecord.fromJson(document),
+      ],
+    );
+  }
+
+  final String id;
+  final String shipmentDate;
+  final String counterpartyType;
+  final String counterpartyName;
+  final String counterpartyUnp;
+  final String counterpartyAddress;
+  final String counterpartyPhone;
+  final String warehouseNumber;
+  final String storekeeperName;
+  final String vehicleNumber;
+  final String driverName;
+  final String currency;
+  final String totalAmount;
+  final List<StockShipmentLineRecord> lines;
+  final List<StockShipmentDocumentRecord> documents;
+}
+
 class StockSupplierOption {
   const StockSupplierOption({required this.id, required this.name});
 
@@ -67,6 +209,7 @@ class StockItemRecord {
     required this.unit,
     required this.quantity,
     required this.receiptCount,
+    required this.shipmentCount,
     required this.attributes,
     required this.attributeUnits,
     required this.latestSupplier,
@@ -89,6 +232,7 @@ class StockItemRecord {
       unit: json['unit']?.toString() ?? '',
       quantity: json['quantity']?.toString() ?? '0',
       receiptCount: counts['receipts'] as int? ?? 0,
+      shipmentCount: counts['shipmentLines'] as int? ?? 0,
       attributes: rawAttributes is Map
           ? rawAttributes.map((key, value) => MapEntry('$key', '$value'))
           : const {},
@@ -112,6 +256,7 @@ class StockItemRecord {
   final String unit;
   final String quantity;
   final int receiptCount;
+  final int shipmentCount;
   final Map<String, String> attributes;
   final Map<String, String> attributeUnits;
   final String latestSupplier;

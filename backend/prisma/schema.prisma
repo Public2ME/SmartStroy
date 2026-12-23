@@ -33,19 +33,20 @@ model Supplier {
 }
 
 model Buyer {
-  id                  String    @id @default(uuid())
-  userId              String?   @unique
+  id                  String          @id @default(uuid())
+  userId              String?         @unique
   name                String
-  taxId               String?   @unique
-  registrationCountry String    @default("RB")
+  taxId               String?         @unique
+  registrationCountry String          @default("RB")
   address             String?
   contactPerson       String?
   email               String?
   phone               String?
-  createdAt           DateTime  @default(now())
-  updatedAt           DateTime  @updatedAt
+  createdAt           DateTime        @default(now())
+  updatedAt           DateTime        @updatedAt
   deletedAt           DateTime?
-  user                User?     @relation("BuyerAccount", fields: [userId], references: [id], onDelete: SetNull)
+  user                User?           @relation("BuyerAccount", fields: [userId], references: [id], onDelete: SetNull)
+  shipments           StockShipment[]
 
   @@index([name])
   @@index([deletedAt])
@@ -63,33 +64,37 @@ model StockCategory {
 }
 
 model StockWarehouse {
-  id              String         @id @default(uuid())
-  number          String         @unique
+  id              String          @id @default(uuid())
+  number          String          @unique
   address         String
   storekeeperName String
   phone           String
-  createdAt       DateTime       @default(now())
-  updatedAt       DateTime       @updatedAt
+  createdAt       DateTime        @default(now())
+  updatedAt       DateTime        @updatedAt
   deletedAt       DateTime?
   receipts        StockReceipt[]
+  issues          StockIssue[]
+  shipments       StockShipment[]
   balances        StockBalance[]
 
   @@index([deletedAt, number])
 }
 
 model StockItem {
-  id             String         @id @default(uuid())
-  identityKey    String         @unique
+  id             String              @id @default(uuid())
+  identityKey    String              @unique
   categoryId     String
   name           String
   unit           String
-  quantity       Decimal        @default(0) @db.Decimal(14, 3)
-  attributes     Json           @default("{}")
-  attributeUnits Json           @default("{}")
-  createdAt      DateTime       @default(now())
-  updatedAt      DateTime       @updatedAt
-  category       StockCategory  @relation(fields: [categoryId], references: [id], onDelete: Restrict)
+  quantity       Decimal             @default(0) @db.Decimal(14, 3)
+  attributes     Json                @default("{}")
+  attributeUnits Json                @default("{}")
+  createdAt      DateTime            @default(now())
+  updatedAt      DateTime            @updatedAt
+  category       StockCategory       @relation(fields: [categoryId], references: [id], onDelete: Restrict)
   receipts       StockReceipt[]
+  issues         StockIssue[]
+  shipmentLines  StockShipmentLine[]
   balances       StockBalance[]
 
   @@index([categoryId, name])
@@ -127,6 +132,92 @@ model StockReceipt {
   @@index([itemId, createdAt])
   @@index([supplierId, deliveryDate])
   @@index([warehouseId, deliveryDate])
+}
+
+model StockIssue {
+  id             String         @id @default(uuid())
+  itemId         String
+  warehouseId    String
+  quantity       Decimal        @db.Decimal(14, 3)
+  reason         String         @default("")
+  documentNumber String         @default("")
+  issuedAt       DateTime       @default(now())
+  item           StockItem      @relation(fields: [itemId], references: [id], onDelete: Restrict)
+  warehouse      StockWarehouse @relation(fields: [warehouseId], references: [id], onDelete: Restrict)
+
+  @@index([itemId, issuedAt])
+  @@index([warehouseId, issuedAt])
+}
+
+model StockShipment {
+  id                  String                        @id @default(uuid())
+  shipmentDate        DateTime                      @db.Date
+  counterpartyType    StockShipmentCounterpartyType
+  counterpartyName    String                        @db.VarChar(200)
+  counterpartyUnp     String                        @default("") @db.VarChar(32)
+  counterpartyAddress String                        @default("") @db.VarChar(500)
+  counterpartyPhone   String                        @default("") @db.VarChar(50)
+  buyerId             String?
+  warehouseId         String
+  warehouseNumber     String                        @db.VarChar(100)
+  storekeeperName     String                        @db.VarChar(200)
+  vehicleNumber       String                        @default("") @db.VarChar(50)
+  driverName          String                        @default("") @db.VarChar(200)
+  currency            String                        @default("BYN") @db.VarChar(3)
+  totalAmount         Decimal                       @db.Decimal(14, 2)
+  createdAt           DateTime                      @default(now())
+  buyer               Buyer?                        @relation(fields: [buyerId], references: [id], onDelete: SetNull)
+  warehouse           StockWarehouse                @relation(fields: [warehouseId], references: [id], onDelete: Restrict)
+  lines               StockShipmentLine[]
+  documents           StockShipmentDocument[]
+
+  @@index([shipmentDate])
+  @@index([warehouseId, shipmentDate])
+  @@index([counterpartyName, shipmentDate])
+  @@index([buyerId])
+}
+
+model StockShipmentLine {
+  id             String        @id @default(uuid())
+  shipmentId     String
+  itemId         String
+  itemName       String        @db.VarChar(200)
+  unit           String        @db.VarChar(20)
+  attributes     Json          @default("{}")
+  attributeUnits Json          @default("{}")
+  quantity       Decimal       @db.Decimal(14, 3)
+  unitPrice      Decimal       @db.Decimal(14, 4)
+  lineTotal      Decimal       @db.Decimal(14, 2)
+  shipment       StockShipment @relation(fields: [shipmentId], references: [id], onDelete: Cascade)
+  item           StockItem     @relation(fields: [itemId], references: [id], onDelete: Restrict)
+
+  @@index([shipmentId])
+  @@index([itemId])
+}
+
+model StockShipmentDocument {
+  id           String                    @id @default(uuid())
+  shipmentId   String
+  type         StockShipmentDocumentType
+  number       String                    @db.VarChar(100)
+  documentDate DateTime?                 @db.Date
+  shipment     StockShipment             @relation(fields: [shipmentId], references: [id], onDelete: Cascade)
+
+  @@index([shipmentId])
+}
+
+enum StockShipmentCounterpartyType {
+  LEGAL_ENTITY
+  SOLE_PROPRIETOR
+  INDIVIDUAL
+}
+
+enum StockShipmentDocumentType {
+  INVOICE
+  WAYBILL
+  CMR
+  ACT
+  OTHER
 }
 
 enum ProjectAccess {

@@ -15,6 +15,8 @@ import { FileInterceptor } from '@nestjs/platform-express';
 import { JwtAuthGuard } from '../auth/jwt-auth.guard.js';
 import { CreateStockCategoryDto } from './dto/create-stock-category.dto.js';
 import { CreateStockItemDto } from './dto/create-stock-item.dto.js';
+import { CreateStockIssueDto } from './dto/create-stock-issue.dto.js';
+import { CreateStockShipmentDto } from './dto/create-stock-shipment.dto.js';
 import { CreateStockReceiptDto } from './dto/create-stock-receipt.dto.js';
 import { CreateStockWarehouseDto } from './dto/create-stock-warehouse.dto.js';
 import { UpdateStockCategoryDto } from './dto/update-stock-category.dto.js';
@@ -133,5 +135,27 @@ export class StockController {
   @RequireStockPermission('stock:write')
   receive(@Body() body: CreateStockReceiptDto) {
     return this.stock.receive(body);
+  }
+
+  @Post('issues')
+  @RequireStockPermission('stock:write')
+  issue(@Body() body: CreateStockIssueDto) {
+    return this.stock.issue(body);
+  }
+
+  @Get('shipment-items')
+  listShipmentItems() {
+    return this.stock.listShipmentItems();
+  }
+
+  @Get('shipments')
+  listShipments() {
+    return this.stock.listShipments();
+  }
+
+  @Post('shipments')
+  @RequireStockPermission('stock:write')
+  createShipment(@Body() body: CreateStockShipmentDto) {
+    return this.stock.createShipment(body);
   }
 }

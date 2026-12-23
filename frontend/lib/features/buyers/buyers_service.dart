@@ -23,6 +23,18 @@ class BuyersService {
     await _authService.apiRequest('POST', '/buyers', body: data);
   }
 
+  Future<BuyerRecord> createAndReturn(Map<String, Object?> data) async {
+    final response = await _authService.apiRequest(
+      'POST',
+      '/buyers',
+      body: data,
+    );
+    if (response is! Map<String, dynamic>) {
+      throw const FormatException('Некорректный ответ покупателя.');
+    }
+    return BuyerRecord.fromJson(response);
+  }
+
   Future<void> update(String id, Map<String, Object?> data) async {
     await _authService.apiRequest(
       'PATCH',

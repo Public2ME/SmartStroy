@@ -65,6 +65,13 @@ class _AppShellState extends State<AppShell> {
         icon: Icons.warehouse_outlined,
         selectedIcon: Icons.warehouse,
       ),
+    if (!_isExternalAccount &&
+        widget.currentUser.permissions.contains('stock:read'))
+      const _AppDestination(
+        label: 'Отгрузки',
+        icon: Icons.local_shipping_outlined,
+        selectedIcon: Icons.local_shipping,
+      ),
     if (!_isExternalAccount && widget.currentUser.canManageUsers)
       const _AppDestination(
         label: 'Пользователи',
@@ -83,6 +90,7 @@ class _AppShellState extends State<AppShell> {
       onOpenSuppliers: _destinationAction('Поставщики'),
       onOpenBuyers: _destinationAction('Покупатели'),
       onOpenStock: _destinationAction('Складской учет'),
+      onOpenShipments: _destinationAction('Отгрузки'),
     ),
     if (!_isExternalAccount &&
         widget.currentUser.permissions.contains('project:read'))
@@ -108,6 +116,17 @@ class _AppShellState extends State<AppShell> {
       StockPage(
         authService: widget.authService,
         canWrite: widget.currentUser.permissions.contains('stock:write'),
+        canReadBuyers: widget.currentUser.permissions.contains('buyer:read'),
+        canWriteBuyers: widget.currentUser.permissions.contains('buyer:write'),
+      ),
+    if (!_isExternalAccount &&
+        widget.currentUser.permissions.contains('stock:read'))
+      StockPage(
+        authService: widget.authService,
+        canWrite: widget.currentUser.permissions.contains('stock:write'),
+        canReadBuyers: widget.currentUser.permissions.contains('buyer:read'),
+        canWriteBuyers: widget.currentUser.permissions.contains('buyer:write'),
+        showShipmentsOnly: true,
       ),
     if (!_isExternalAccount && widget.currentUser.canManageUsers)
       UsersPage(authService: widget.authService),

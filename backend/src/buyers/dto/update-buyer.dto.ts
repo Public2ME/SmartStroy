@@ -46,4 +46,19 @@ export class UpdateBuyerDto {
   @IsString()
   @MaxLength(50)
   phone?: string | null;
+
+  @IsOptional()
+  @IsString()
+  @MaxLength(200)
+  bankName?: string | null;
+
+  @IsOptional()
+  @IsString()
+  @MaxLength(34)
+  bankAccount?: string | null;
+
+  @IsOptional()
+  @IsString()
+  @MaxLength(20)
+  bankBic?: string | null;
 }

@@ -158,4 +158,19 @@ export class StockController {
   createShipment(@Body() body: CreateStockShipmentDto) {
     return this.stock.createShipment(body);
   }
+
+  @Patch('shipments/:id')
+  @RequireStockPermission('stock:write')
+  updateShipment(
+    @Param('id', ParseUUIDPipe) id: string,
+    @Body() body: CreateStockShipmentDto,
+  ) {
+    return this.stock.updateShipment(id, body);
+  }
+
+  @Delete('shipments/:id')
+  @RequireStockPermission('stock:write')
+  removeShipment(@Param('id', ParseUUIDPipe) id: string) {
+    return this.stock.removeShipment(id);
+  }
 }

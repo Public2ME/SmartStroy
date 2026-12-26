@@ -653,135 +653,18 @@ export class StockService {
   }
 
   async createShipment(input: CreateStockShipmentDto) {
-    const shipmentDate = new Date(
-      `${input.shipmentDate.slice(0, 10)}T00:00:00.000Z`,
-    );
-    const documents = (input.documents ?? []).map((document) => ({
-      type: document.type,
-      number: document.number.trim(),
-      documentDate: document.documentDate
-        ? new Date(`${document.documentDate.slice(0, 10)}T00:00:00.000Z`)
-        : null,
-    }));
-
     return this.prisma.$transaction(async (transaction) => {
-      const [warehouse, buyer] = await Promise.all([
-        transaction.stockWarehouse.findFirst({
-          where: { id: input.warehouseId, deletedAt: null },
-          select: { id: true, number: true, storekeeperName: true },
-        }),
-        transaction.buyer.findFirst({
-          where: { id: input.buyerId, deletedAt: null },
-          select: {
-            id: true,
-            name: true,
-            taxId: true,
-            address: true,
-            phone: true,
-          },
-        }),
-      ]);
-      if (!warehouse) throw new NotFoundException('Склад не найден.');
-      if (!buyer) throw new NotFoundException('Покупатель не найден.');
-
-      const itemIds = [...new Set(input.lines.map((line) => line.itemId))];
-      const items = await transaction.stockItem.findMany({
-        where: { id: { in: itemIds } },
-        select: {
-          id: true,
-          name: true,
-          unit: true,
-          attributes: true,
-          attributeUnits: true,
-        },
-      });
-      if (items.length !== itemIds.length) {
-        throw new NotFoundException('Одна или несколько позиций не найдены.');
-      }
-      const itemsById = new Map(items.map((item) => [item.id, item]));
-
-      const lines = input.lines.map((line) => {
-        const item = itemsById.get(line.itemId);
-        if (!item) throw new NotFoundException('Позиция не найдена.');
-        const quantity = new Prisma.Decimal(line.quantity);
-        const unitPrice = new Prisma.Decimal(line.unitPrice);
-        const lineTotal = quantity
-          .mul(unitPrice)
-          .toDecimalPlaces(2, Prisma.Decimal.ROUND_HALF_UP);
-        return {
-          itemId: item.id,
-          itemName: item.name,
-          unit: item.unit,
-          attributes: JSON.parse(
-            JSON.stringify(item.attributes),
-          ) as Prisma.InputJsonValue,
-          attributeUnits: JSON.parse(
-            JSON.stringify(item.attributeUnits),
-          ) as Prisma.InputJsonValue,
-          quantity,
-          unitPrice,
-          lineTotal,
-        };
-      });
-
-      const quantitiesByItem = new Map<string, Prisma.Decimal>();
-      for (const line of lines) {
-        quantitiesByItem.set(
-          line.itemId,
-          (quantitiesByItem.get(line.itemId) ?? new Prisma.Decimal(0)).plus(
-            line.quantity,
-          ),
-        );
-      }
-
-      for (const [itemId, quantity] of [...quantitiesByItem.entries()].sort(
-        ([left], [right]) => left.localeCompare(right),
-      )) {
-        const balance = await transaction.stockBalance.updateMany({
-          where: {
-            itemId,
-            warehouseId: warehouse.id,
-            quantity: { gte: quantity },
-          },
-          data: { quantity: { decrement: quantity } },
-        });
-        if (balance.count !== 1) {
-          throw new BadRequestException(
-            'На выбранном складе недостаточно остатка для одной или нескольких позиций.',
-          );
-        }
-
-        const total = await transaction.stockItem.updateMany({
-          where: { id: itemId, quantity: { gte: quantity } },
-          data: { quantity: { decrement: quantity } },
-        });
-        if (total.count !== 1) {
-          throw new ConflictException(
-            'Общий остаток не совпадает с остатками по складам. Проверьте складской учет.',
-          );
-        }
-      }
-
-      const totalAmount = lines.reduce(
-        (total, line) => total.plus(line.lineTotal),
-        new Prisma.Decimal(0),
+      const prepared = await this.prepareShipment(transaction, input);
+      await this.changeShipmentInventory(
+        transaction,
+        prepared.warehouseId,
+        prepared.lines,
+        'deduct',
       );
+      const { lines, documents, ...data } = prepared;
       return transaction.stockShipment.create({
         data: {
-          shipmentDate,
-          counterpartyType: input.counterpartyType,
-          counterpartyName: buyer.name,
-          counterpartyUnp: buyer.taxId ?? '',
-          counterpartyAddress: buyer.address ?? '',
-          counterpartyPhone: buyer.phone ?? '',
-          buyerId: buyer.id,
-          warehouseId: warehouse.id,
-          warehouseNumber: warehouse.number,
-          storekeeperName: warehouse.storekeeperName,
-          vehicleNumber: input.vehicleNumber?.trim() ?? '',
-          driverName: input.driverName?.trim() ?? '',
-          currency: 'BYN',
-          totalAmount,
+          ...data,
           lines: { create: lines },
           ...(documents.length === 0
             ? {}
@@ -794,6 +677,229 @@ export class StockService {
         },
       });
     });
+  }
+
+  async updateShipment(id: string, input: CreateStockShipmentDto) {
+    return this.prisma.$transaction(async (transaction) => {
+      const existing = await transaction.stockShipment.findUnique({
+        where: { id },
+        select: {
+          warehouseId: true,
+          lines: { select: { itemId: true, quantity: true } },
+        },
+      });
+      if (!existing) throw new NotFoundException('Отгрузка не найдена.');
+
+      await this.changeShipmentInventory(
+        transaction,
+        existing.warehouseId,
+        existing.lines,
+        'restore',
+      );
+      const prepared = await this.prepareShipment(transaction, input);
+      await this.changeShipmentInventory(
+        transaction,
+        prepared.warehouseId,
+        prepared.lines,
+        'deduct',
+      );
+      const { lines, documents, ...data } = prepared;
+      return transaction.stockShipment.update({
+        where: { id },
+        data: {
+          ...data,
+          lines: { deleteMany: {}, create: lines },
+          documents: {
+            deleteMany: {},
+            ...(documents.length === 0 ? {} : { create: documents }),
+          },
+        },
+        include: {
+          lines: true,
+          documents: true,
+          warehouse: { select: { id: true, number: true } },
+        },
+      });
+    });
+  }
+
+  async removeShipment(id: string) {
+    return this.prisma.$transaction(async (transaction) => {
+      const shipment = await transaction.stockShipment.findUnique({
+        where: { id },
+        select: {
+          warehouseId: true,
+          lines: { select: { itemId: true, quantity: true } },
+        },
+      });
+      if (!shipment) throw new NotFoundException('Отгрузка не найдена.');
+
+      await this.changeShipmentInventory(
+        transaction,
+        shipment.warehouseId,
+        shipment.lines,
+        'restore',
+      );
+      await transaction.stockShipment.delete({ where: { id } });
+      return { deleted: true };
+    });
+  }
+
+  private async prepareShipment(
+    transaction: Prisma.TransactionClient,
+    input: CreateStockShipmentDto,
+  ) {
+    const [warehouse, buyer] = await Promise.all([
+      transaction.stockWarehouse.findFirst({
+        where: { id: input.warehouseId, deletedAt: null },
+        select: { id: true, number: true, storekeeperName: true },
+      }),
+      transaction.buyer.findFirst({
+        where: { id: input.buyerId, deletedAt: null },
+        select: {
+          id: true,
+          name: true,
+          taxId: true,
+          contactPerson: true,
+          address: true,
+          phone: true,
+        },
+      }),
+    ]);
+    if (!warehouse) throw new NotFoundException('Склад не найден.');
+    if (!buyer) throw new NotFoundException('Покупатель не найден.');
+
+    const itemIds = [...new Set(input.lines.map((line) => line.itemId))];
+    const items = await transaction.stockItem.findMany({
+      where: { id: { in: itemIds } },
+      select: {
+        id: true,
+        name: true,
+        unit: true,
+        attributes: true,
+        attributeUnits: true,
+      },
+    });
+    if (items.length !== itemIds.length) {
+      throw new NotFoundException('Одна или несколько позиций не найдены.');
+    }
+    const itemsById = new Map(items.map((item) => [item.id, item]));
+    const lines = input.lines.map((line) => {
+      const item = itemsById.get(line.itemId);
+      if (!item) throw new NotFoundException('Позиция не найдена.');
+      const quantity = new Prisma.Decimal(line.quantity);
+      const unitPrice = new Prisma.Decimal(line.unitPrice);
+      const lineTotal = quantity
+        .mul(unitPrice)
+        .toDecimalPlaces(2, Prisma.Decimal.ROUND_HALF_UP);
+      return {
+        itemId: item.id,
+        itemName: item.name,
+        unit: item.unit,
+        attributes: JSON.parse(
+          JSON.stringify(item.attributes),
+        ) as Prisma.InputJsonValue,
+        attributeUnits: JSON.parse(
+          JSON.stringify(item.attributeUnits),
+        ) as Prisma.InputJsonValue,
+        quantity,
+        unitPrice,
+        lineTotal,
+      };
+    });
+    const documents = (input.documents ?? []).map((document) => ({
+      type: document.type,
+      number: document.number.trim(),
+      documentDate: document.documentDate
+        ? new Date(`${document.documentDate.slice(0, 10)}T00:00:00.000Z`)
+        : null,
+    }));
+    const totalAmount = lines.reduce(
+      (total, line) => total.plus(line.lineTotal),
+      new Prisma.Decimal(0),
+    );
+
+    return {
+      shipmentDate: new Date(
+        `${input.shipmentDate.slice(0, 10)}T00:00:00.000Z`,
+      ),
+      counterpartyType: input.counterpartyType,
+      counterpartyName: buyer.name,
+      counterpartyUnp: buyer.taxId ?? '',
+      counterpartyContactPerson: buyer.contactPerson ?? '',
+      counterpartyAddress: buyer.address ?? '',
+      counterpartyPhone: buyer.phone ?? '',
+      buyerId: buyer.id,
+      warehouseId: warehouse.id,
+      warehouseNumber: warehouse.number,
+      storekeeperName: warehouse.storekeeperName,
+      vehicleNumber: input.vehicleNumber?.trim() ?? '',
+      driverName: input.driverName?.trim() ?? '',
+      currency: 'BYN',
+      paymentMethod: input.paymentMethod ?? 'CASHLESS',
+      totalAmount,
+      lines,
+      documents,
+    };
+  }
+
+  private async changeShipmentInventory(
+    transaction: Prisma.TransactionClient,
+    warehouseId: string,
+    lines: readonly { itemId: string; quantity: Prisma.Decimal }[],
+    direction: 'deduct' | 'restore',
+  ) {
+    const quantitiesByItem = new Map<string, Prisma.Decimal>();
+    for (const line of lines) {
+      quantitiesByItem.set(
+        line.itemId,
+        (quantitiesByItem.get(line.itemId) ?? new Prisma.Decimal(0)).plus(
+          line.quantity,
+        ),
+      );
+    }
+
+    for (const [itemId, quantity] of [...quantitiesByItem.entries()].sort(
+      ([left], [right]) => left.localeCompare(right),
+    )) {
+      const restoring = direction === 'restore';
+      const balanceChange = restoring
+        ? { quantity: { increment: quantity } }
+        : { quantity: { decrement: quantity } };
+      const balanceGuard = restoring ? {} : { quantity: { gte: quantity } };
+      const balance = await transaction.stockBalance.updateMany({
+        where: {
+          itemId,
+          warehouseId,
+          ...balanceGuard,
+        },
+        data: balanceChange,
+      });
+      if (balance.count !== 1) {
+        if (restoring) {
+          throw new ConflictException(
+            'Не найден складской остаток для возврата отгрузки.',
+          );
+        }
+        throw new BadRequestException(
+          'На выбранном складе недостаточно остатка для одной или нескольких позиций.',
+        );
+      }
+
+      const totalGuard = restoring ? {} : { quantity: { gte: quantity } };
+      const total = await transaction.stockItem.updateMany({
+        where: {
+          id: itemId,
+          ...totalGuard,
+        },
+        data: balanceChange,
+      });
+      if (total.count !== 1) {
+        throw new ConflictException(
+          'Общий остаток не совпадает с остатками по складам. Проверьте складской учет.',
+        );
+      }
+    }
   }
 
   private findItemsBySpecification(

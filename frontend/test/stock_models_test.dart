@@ -41,12 +41,15 @@ void main() {
     });
     final shipment = StockShipmentRecord.fromJson({
       'id': 'shipment-1',
+      'shipmentNumber': 42,
       'shipmentDate': '2026-12-23T00:00:00.000Z',
       'counterpartyType': 'LEGAL_ENTITY',
       'counterpartyName': 'ООО Строй',
+      'counterpartyContactPerson': 'Петров Петр',
       'warehouseNumber': 'WH-01',
       'storekeeperName': 'Иванов Иван',
       'currency': 'BYN',
+      'paymentMethod': 'ERIP',
       'totalAmount': '125.00',
       'lines': [
         {
@@ -58,14 +61,22 @@ void main() {
         },
       ],
       'documents': [
-        {'type': 'WAYBILL', 'number': 'ТН-41'},
+        {
+          'type': 'WAYBILL',
+          'number': 'ТН-41',
+          'documentDate': '2026-12-22T00:00:00.000Z',
+        },
       ],
     });
 
     expect(item.availableAt('warehouse-1'), 12.5);
     expect(shipment.shipmentDate, '2026-12-23');
+    expect(shipment.shipmentNumber, 42);
+    expect(shipment.counterpartyContactPerson, 'Петров Петр');
     expect(shipment.totalAmount, '125.00');
+    expect(shipment.paymentMethod, 'ERIP');
     expect(shipment.lines.single.itemName, 'Труба');
     expect(shipment.documents.single.number, 'ТН-41');
+    expect(shipment.documents.single.documentDate, '2026-12-22T00:00:00.000Z');
   });
 }

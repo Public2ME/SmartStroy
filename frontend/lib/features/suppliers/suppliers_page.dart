@@ -92,6 +92,9 @@ class _SuppliersPageState extends State<SuppliersPage> {
         supplier.contactPerson,
         supplier.email,
         supplier.phone,
+        supplier.bankName,
+        supplier.bankAccount,
+        supplier.bankBic,
       ].join(' ').toLowerCase().contains(query);
     }).toList();
 
@@ -310,6 +313,9 @@ class _SuppliersPageState extends State<SuppliersPage> {
                 const DataColumn(label: Text('Контактное лицо')),
                 const DataColumn(label: Text('Почта')),
                 const DataColumn(label: Text('Телефон')),
+                const DataColumn(label: Text('Банк')),
+                const DataColumn(label: Text('IBAN / счет')),
+                const DataColumn(label: Text('БИК / SWIFT')),
                 if (widget.canWrite) const DataColumn(label: Text('Действия')),
               ],
               rows: [
@@ -334,6 +340,9 @@ class _SuppliersPageState extends State<SuppliersPage> {
                       DataCell(_textOrDash(supplier.contactPerson)),
                       DataCell(_textOrDash(supplier.email)),
                       DataCell(_textOrDash(supplier.phone)),
+                      DataCell(_constrained(supplier.bankName, 180)),
+                      DataCell(_constrained(supplier.bankAccount, 220)),
+                      DataCell(_textOrDash(supplier.bankBic)),
                       if (widget.canWrite)
                         DataCell(
                           Row(
@@ -413,6 +422,10 @@ class _SuppliersPageState extends State<SuppliersPage> {
           _supplierDetail('Контактное лицо', supplier.contactPerson),
           _supplierDetail('Почта', supplier.email),
           _supplierDetail('Телефон', supplier.phone),
+          const Divider(height: 18),
+          _supplierDetail('Банк', supplier.bankName),
+          _supplierDetail('IBAN / счет', supplier.bankAccount),
+          _supplierDetail('БИК / SWIFT', supplier.bankBic),
         ],
       ),
     ),
@@ -543,6 +556,15 @@ class _SupplierFormDialogState extends State<_SupplierFormDialog> {
   );
   late final _email = TextEditingController(text: widget.supplier?.email ?? '');
   late final _phone = TextEditingController(text: widget.supplier?.phone ?? '');
+  late final _bankName = TextEditingController(
+    text: widget.supplier?.bankName ?? '',
+  );
+  late final _bankAccount = TextEditingController(
+    text: widget.supplier?.bankAccount ?? '',
+  );
+  late final _bankBic = TextEditingController(
+    text: widget.supplier?.bankBic ?? '',
+  );
   late String _country = widget.supplier?.registrationCountry ?? 'RB';
 
   @override
@@ -553,6 +575,9 @@ class _SupplierFormDialogState extends State<_SupplierFormDialog> {
     _contact.dispose();
     _email.dispose();
     _phone.dispose();
+    _bankName.dispose();
+    _bankAccount.dispose();
+    _bankBic.dispose();
     super.dispose();
   }
 
@@ -598,6 +623,20 @@ class _SupplierFormDialogState extends State<_SupplierFormDialog> {
                 },
               ),
               _field(_phone, 'Телефон', keyboardType: TextInputType.phone),
+              const SizedBox(height: 14),
+              Align(
+                alignment: Alignment.centerLeft,
+                child: Text(
+                  'Банковские реквизиты',
+                  style: Theme.of(context).textTheme.titleSmall?.copyWith(
+                    color: _SupplierColors.slate800,
+                    fontWeight: FontWeight.w700,
+                  ),
+                ),
+              ),
+              _field(_bankName, 'Наименование банка'),
+              _field(_bankAccount, 'IBAN / расчетный счет'),
+              _field(_bankBic, 'БИК / SWIFT'),
             ],
           ),
         ),
@@ -623,6 +662,9 @@ class _SupplierFormDialogState extends State<_SupplierFormDialog> {
             'contactPerson': _contact.text.trim(),
             'email': _email.text.trim(),
             'phone': _phone.text.trim(),
+            'bankName': _bankName.text.trim(),
+            'bankAccount': _bankAccount.text.trim(),
+            'bankBic': _bankBic.text.trim(),
           });
         },
         child: const Text('Сохранить'),

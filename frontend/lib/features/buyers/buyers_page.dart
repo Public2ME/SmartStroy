@@ -91,6 +91,9 @@ class _BuyersPageState extends State<BuyersPage> {
         buyer.contactPerson,
         buyer.email,
         buyer.phone,
+        buyer.bankName,
+        buyer.bankAccount,
+        buyer.bankBic,
       ].join(' ').toLowerCase().contains(query);
     }).toList();
 
@@ -286,6 +289,9 @@ class _BuyersPageState extends State<BuyersPage> {
                 const DataColumn(label: Text('Контактное лицо')),
                 const DataColumn(label: Text('Почта')),
                 const DataColumn(label: Text('Телефон')),
+                const DataColumn(label: Text('Банк')),
+                const DataColumn(label: Text('IBAN / счет')),
+                const DataColumn(label: Text('БИК / SWIFT')),
                 if (widget.canWrite) const DataColumn(label: Text('Действия')),
               ],
               rows: [
@@ -310,6 +316,9 @@ class _BuyersPageState extends State<BuyersPage> {
                       DataCell(_textOrDash(buyer.contactPerson)),
                       DataCell(_textOrDash(buyer.email)),
                       DataCell(_textOrDash(buyer.phone)),
+                      DataCell(_constrained(buyer.bankName, 180)),
+                      DataCell(_constrained(buyer.bankAccount, 220)),
+                      DataCell(_textOrDash(buyer.bankBic)),
                       if (widget.canWrite)
                         DataCell(
                           Row(
@@ -388,6 +397,10 @@ class _BuyersPageState extends State<BuyersPage> {
           _detail('Контактное лицо', buyer.contactPerson),
           _detail('Почта', buyer.email),
           _detail('Телефон', buyer.phone),
+          const Divider(height: 18),
+          _detail('Банк', buyer.bankName),
+          _detail('IBAN / счет', buyer.bankAccount),
+          _detail('БИК / SWIFT', buyer.bankBic),
         ],
       ),
     ),
@@ -505,6 +518,15 @@ class _BuyerFormDialogState extends State<_BuyerFormDialog> {
   );
   late final _email = TextEditingController(text: widget.buyer?.email ?? '');
   late final _phone = TextEditingController(text: widget.buyer?.phone ?? '');
+  late final _bankName = TextEditingController(
+    text: widget.buyer?.bankName ?? '',
+  );
+  late final _bankAccount = TextEditingController(
+    text: widget.buyer?.bankAccount ?? '',
+  );
+  late final _bankBic = TextEditingController(
+    text: widget.buyer?.bankBic ?? '',
+  );
   late String _country = widget.buyer?.registrationCountry ?? 'RB';
 
   @override
@@ -515,6 +537,9 @@ class _BuyerFormDialogState extends State<_BuyerFormDialog> {
     _contact.dispose();
     _email.dispose();
     _phone.dispose();
+    _bankName.dispose();
+    _bankAccount.dispose();
+    _bankBic.dispose();
     super.dispose();
   }
 
@@ -559,6 +584,21 @@ class _BuyerFormDialogState extends State<_BuyerFormDialog> {
                         'Телефон',
                         keyboardType: TextInputType.phone,
                       ),
+                      const Divider(height: 28),
+                      Align(
+                        alignment: Alignment.centerLeft,
+                        child: Text(
+                          'Банковские реквизиты',
+                          style: Theme.of(context).textTheme.titleSmall
+                              ?.copyWith(
+                                color: _BuyerColors.slate900,
+                                fontWeight: FontWeight.w700,
+                              ),
+                        ),
+                      ),
+                      _field(_bankName, 'Наименование банка'),
+                      _field(_bankAccount, 'IBAN / расчетный счет'),
+                      _field(_bankBic, 'БИК / SWIFT'),
                     ]
                     .expand((field) => [field, const SizedBox(height: 12)])
                     .toList()
@@ -603,6 +643,9 @@ class _BuyerFormDialogState extends State<_BuyerFormDialog> {
       'contactPerson': _contact.text.trim(),
       'email': _email.text.trim(),
       'phone': _phone.text.trim(),
+      'bankName': _bankName.text.trim(),
+      'bankAccount': _bankAccount.text.trim(),
+      'bankBic': _bankBic.text.trim(),
     });
   }
 }

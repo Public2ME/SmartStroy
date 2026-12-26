@@ -114,6 +114,7 @@ class _AppShellState extends State<AppShell> {
     if (!_isExternalAccount &&
         widget.currentUser.permissions.contains('stock:read'))
       StockPage(
+        key: const ValueKey('stock-inventory'),
         authService: widget.authService,
         canWrite: widget.currentUser.permissions.contains('stock:write'),
         canReadBuyers: widget.currentUser.permissions.contains('buyer:read'),
@@ -122,6 +123,7 @@ class _AppShellState extends State<AppShell> {
     if (!_isExternalAccount &&
         widget.currentUser.permissions.contains('stock:read'))
       StockPage(
+        key: const ValueKey('stock-shipments'),
         authService: widget.authService,
         canWrite: widget.currentUser.permissions.contains('stock:write'),
         canReadBuyers: widget.currentUser.permissions.contains('buyer:read'),

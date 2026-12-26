@@ -18,7 +18,12 @@ describe('StockService', () => {
     buyer: { findFirst: vi.fn() },
     stockReceipt: { create: vi.fn() },
     stockIssue: { create: vi.fn() },
-    stockShipment: { create: vi.fn() },
+    stockShipment: {
+      create: vi.fn(),
+      findUnique: vi.fn(),
+      update: vi.fn(),
+      delete: vi.fn(),
+    },
   };
   const prisma = {
     stockCategory: { create: vi.fn(), findFirst: vi.fn() },
@@ -68,6 +73,7 @@ describe('StockService', () => {
       id: 'buyer-id',
       name: 'ООО Строй',
       taxId: '123456789',
+      contactPerson: 'Петров Петр',
       address: 'Минск',
       phone: '+375 29 123-45-67',
     });
@@ -82,6 +88,10 @@ describe('StockService', () => {
       warehouseId: 'warehouse-id',
     });
     transaction.stockShipment.create.mockResolvedValue({
+      id: 'shipment-id',
+      totalAmount: new Prisma.Decimal(23.77),
+    });
+    transaction.stockShipment.update.mockResolvedValue({
       id: 'shipment-id',
       totalAmount: new Prisma.Decimal(23.77),
     });
@@ -344,6 +354,7 @@ describe('StockService', () => {
       counterpartyType: 'LEGAL_ENTITY',
       buyerId: 'buyer-id',
       warehouseId: 'warehouse-id',
+      paymentMethod: 'ERIP',
       vehicleNumber: '1234 AB-7',
       driverName: 'Иванов Иван',
       lines: [
@@ -364,8 +375,10 @@ describe('StockService', () => {
           buyerId: 'buyer-id',
           counterpartyName: 'ООО Строй',
           counterpartyUnp: '123456789',
+          counterpartyContactPerson: 'Петров Петр',
           counterpartyAddress: 'Минск',
           counterpartyPhone: '+375 29 123-45-67',
+          paymentMethod: 'ERIP',
           totalAmount: new Prisma.Decimal(23.77),
           lines: {
             create: expect.arrayContaining([
@@ -410,6 +423,92 @@ describe('StockService', () => {
 
     expect(transaction.stockShipment.create).not.toHaveBeenCalled();
     expect(transaction.stockItem.updateMany).not.toHaveBeenCalled();
+  });
+
+  it('updates shipment details and rebalances stock in the same transaction', async () => {
+    transaction.stockShipment.findUnique.mockResolvedValue({
+      warehouseId: 'warehouse-id',
+      lines: [{ itemId: 'item-id', quantity: new Prisma.Decimal(1) }],
+    });
+    transaction.stockItem.findMany.mockResolvedValueOnce([
+      {
+        id: 'item-id',
+        name: 'Труба',
+        unit: 'м',
+        attributes: {},
+        attributeUnits: {},
+      },
+    ]);
+
+    await service.updateShipment('shipment-id', {
+      shipmentDate: '2026-12-24',
+      counterpartyType: 'LEGAL_ENTITY',
+      buyerId: 'buyer-id',
+      warehouseId: 'warehouse-id',
+      lines: [{ itemId: 'item-id', quantity: 2, unitPrice: 10 }],
+      documents: [{ type: 'WAYBILL', number: 'ТН-42' }],
+    });
+
+    expect(transaction.stockBalance.updateMany).toHaveBeenNthCalledWith(
+      1,
+      expect.objectContaining({
+        where: { itemId: 'item-id', warehouseId: 'warehouse-id' },
+        data: { quantity: { increment: new Prisma.Decimal(1) } },
+      }),
+    );
+    expect(transaction.stockBalance.updateMany).toHaveBeenNthCalledWith(
+      2,
+      expect.objectContaining({
+        where: {
+          itemId: 'item-id',
+          warehouseId: 'warehouse-id',
+          quantity: { gte: new Prisma.Decimal(2) },
+        },
+        data: { quantity: { decrement: new Prisma.Decimal(2) } },
+      }),
+    );
+    expect(transaction.stockShipment.update).toHaveBeenCalledWith(
+      expect.objectContaining({
+        where: { id: 'shipment-id' },
+        data: expect.objectContaining({
+          lines: {
+            deleteMany: {},
+            create: [expect.objectContaining({ itemId: 'item-id' })],
+          },
+          documents: {
+            deleteMany: {},
+            create: [expect.objectContaining({ number: 'ТН-42' })],
+          },
+        }),
+      }),
+    );
+  });
+
+  it('restores stock when deleting a shipment', async () => {
+    transaction.stockShipment.findUnique.mockResolvedValue({
+      warehouseId: 'warehouse-id',
+      lines: [{ itemId: 'item-id', quantity: new Prisma.Decimal(2.5) }],
+    });
+
+    await expect(service.removeShipment('shipment-id')).resolves.toEqual({
+      deleted: true,
+    });
+
+    expect(transaction.stockBalance.updateMany).toHaveBeenCalledWith(
+      expect.objectContaining({
+        where: { itemId: 'item-id', warehouseId: 'warehouse-id' },
+        data: { quantity: { increment: new Prisma.Decimal(2.5) } },
+      }),
+    );
+    expect(transaction.stockItem.updateMany).toHaveBeenCalledWith(
+      expect.objectContaining({
+        where: { id: 'item-id' },
+        data: { quantity: { increment: new Prisma.Decimal(2.5) } },
+      }),
+    );
+    expect(transaction.stockShipment.delete).toHaveBeenCalledWith({
+      where: { id: 'shipment-id' },
+    });
   });
 
   it('rejects malformed product parameters before creating a receipt', async () => {

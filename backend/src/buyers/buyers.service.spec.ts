@@ -37,6 +37,9 @@ describe('BuyersService', () => {
       name: '  Покупатель  ',
       taxId: ' 123456789 ',
       email: 'BUYER@EXAMPLE.BY',
+      bankName: '  Банк  ',
+      bankAccount: ' BY00 9876 ',
+      bankBic: ' BICBY22 ',
     });
 
     expect(prisma.buyer.create).toHaveBeenCalledWith(
@@ -46,7 +49,31 @@ describe('BuyersService', () => {
           taxId: '123456789',
           registrationCountry: 'RB',
           email: 'buyer@example.by',
+          bankName: 'Банк',
+          bankAccount: 'BY00 9876',
+          bankBic: 'BICBY22',
         }),
+      }),
+    );
+  });
+
+  it('updates buyer bank details and allows clearing them', async () => {
+    prisma.buyer.findFirst.mockResolvedValue({ id: 'buyer-id' });
+    prisma.buyer.update.mockResolvedValue({ id: 'buyer-id' });
+
+    await service.update('buyer-id', {
+      bankName: '  ',
+      bankAccount: ' BY00 1234 ',
+      bankBic: ' BIC123 ',
+    });
+
+    expect(prisma.buyer.update).toHaveBeenCalledWith(
+      expect.objectContaining({
+        data: {
+          bankName: null,
+          bankAccount: 'BY00 1234',
+          bankBic: 'BIC123',
+        },
       }),
     );
   });

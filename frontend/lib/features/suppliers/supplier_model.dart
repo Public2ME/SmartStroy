@@ -10,6 +10,9 @@ class SupplierRecord {
     required this.contactPerson,
     required this.email,
     required this.phone,
+    required this.bankName,
+    required this.bankAccount,
+    required this.bankBic,
   });
 
   factory SupplierRecord.fromJson(SupplierJson json) => SupplierRecord(
@@ -21,6 +24,9 @@ class SupplierRecord {
     contactPerson: json['contactPerson']?.toString() ?? '',
     email: json['email']?.toString() ?? '',
     phone: json['phone']?.toString() ?? '',
+    bankName: json['bankName']?.toString() ?? '',
+    bankAccount: json['bankAccount']?.toString() ?? '',
+    bankBic: json['bankBic']?.toString() ?? '',
   );
 
   final String id;
@@ -31,4 +37,7 @@ class SupplierRecord {
   final String contactPerson;
   final String email;
   final String phone;
+  final String bankName;
+  final String bankAccount;
+  final String bankBic;
 }

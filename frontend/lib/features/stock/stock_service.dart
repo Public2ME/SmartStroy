@@ -126,6 +126,21 @@ class StockService {
     await _authService.apiRequest('POST', '/stock/shipments', body: data);
   }
 
+  Future<void> updateShipment(String id, Map<String, Object?> data) async {
+    await _authService.apiRequest(
+      'PATCH',
+      '/stock/shipments/${Uri.encodeComponent(id)}',
+      body: data,
+    );
+  }
+
+  Future<void> deleteShipment(String id) async {
+    await _authService.apiRequest(
+      'DELETE',
+      '/stock/shipments/${Uri.encodeComponent(id)}',
+    );
+  }
+
   List<T> _parseList<T>(dynamic response, T Function(StockJson) fromJson) {
     if (response is! List) {
       throw const FormatException('Некорректный ответ складского учета.');

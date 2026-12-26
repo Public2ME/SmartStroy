@@ -56,10 +56,18 @@ class _StockPageState extends State<StockPage> {
     'ACT': 'Акт',
     'OTHER': 'Другой документ',
   };
+  static const _shipmentPaymentMethods = {
+    'CASHLESS': 'Безнал',
+    'CASH': 'Наличные',
+    'ERIP': 'ЕРИП',
+  };
 
   late final _service = StockService(widget.authService);
   late final _buyersService = BuyersService(widget.authService);
   final _itemsHorizontalScrollController = ScrollController();
+  final _shipmentNameFilterController = TextEditingController();
+  final _shipmentUnpFilterController = TextEditingController();
+  final _shipmentDocumentFilterController = TextEditingController();
   List<StockCategoryRecord> _categories = [];
   List<StockItemRecord> _items = [];
   List<StockWarehouseRecord> _warehouses = [];
@@ -68,6 +76,12 @@ class _StockPageState extends State<StockPage> {
   bool _showWarehouses = false;
   bool _isLoading = true;
   Object? _loadError;
+  String _shipmentSortBy = 'number';
+  bool _shipmentSortDescending = true;
+  String _shipmentGroupBy = 'date';
+  String _shipmentWarehouseFilter = '';
+  String _shipmentStorekeeperFilter = '';
+  final Set<String> _expandedShipmentIds = {};
 
   bool get _canCreateShipment =>
       widget.canWrite && (widget.canReadBuyers || widget.canWriteBuyers);
@@ -81,6 +95,9 @@ class _StockPageState extends State<StockPage> {
   @override
   void dispose() {
     _itemsHorizontalScrollController.dispose();
+    _shipmentNameFilterController.dispose();
+    _shipmentUnpFilterController.dispose();
+    _shipmentDocumentFilterController.dispose();
     super.dispose();
   }
 
@@ -714,88 +731,1129 @@ class _StockPageState extends State<StockPage> {
         ),
       );
     }
-    return ListView(
-      padding: const EdgeInsets.all(20),
+    final warehouseNumbers =
+        _shipments
+            .map((shipment) => shipment.warehouseNumber)
+            .where((value) => value.isNotEmpty)
+            .toSet()
+            .toList()
+          ..sort();
+    final storekeepers =
+        _shipments
+            .map((shipment) => shipment.storekeeperName)
+            .where((value) => value.isNotEmpty)
+            .toSet()
+            .toList()
+          ..sort();
+    final shipments = _filteredShipments(warehouseNumbers, storekeepers);
+
+    return Column(
       children: [
         if (widget.canWrite)
-          Align(
-            alignment: Alignment.centerLeft,
-            child: FilledButton.icon(
-              onPressed: _createShipment,
-              icon: const Icon(Icons.add),
-              label: const Text('Создать отгрузку'),
-            ),
-          ),
-        const SizedBox(height: 12),
-        for (final shipment in _shipments)
-          Card(
-            margin: const EdgeInsets.only(bottom: 12),
-            child: Padding(
-              padding: const EdgeInsets.all(16),
-              child: Column(
-                crossAxisAlignment: CrossAxisAlignment.start,
-                children: [
-                  Row(
-                    children: [
-                      const Icon(Icons.local_shipping_outlined),
-                      const SizedBox(width: 8),
-                      Expanded(
-                        child: Text(
-                          '${shipment.shipmentDate} · ${shipment.counterpartyName}',
-                          style: Theme.of(context).textTheme.titleMedium
-                              ?.copyWith(fontWeight: FontWeight.w700),
-                        ),
-                      ),
-                      Text(
-                        '${_money(shipment.totalAmount)} ${shipment.currency}',
-                        style: Theme.of(context).textTheme.titleMedium
-                            ?.copyWith(fontWeight: FontWeight.w700),
-                      ),
-                    ],
-                  ),
-                  const SizedBox(height: 8),
-                  Text(
-                    '${_counterpartyTypes[shipment.counterpartyType] ?? shipment.counterpartyType}'
-                    '${shipment.counterpartyUnp.isEmpty ? '' : ' · УНП ${shipment.counterpartyUnp}'}',
-                  ),
-                  if (shipment.counterpartyAddress.isNotEmpty)
-                    Text('Адрес: ${shipment.counterpartyAddress}'),
-                  if (shipment.counterpartyPhone.isNotEmpty)
-                    Text('Телефон: ${shipment.counterpartyPhone}'),
-                  Text(
-                    'Склад № ${shipment.warehouseNumber} · '
-                    'Кладовщик: ${shipment.storekeeperName}',
-                  ),
-                  if (shipment.vehicleNumber.isNotEmpty ||
-                      shipment.driverName.isNotEmpty)
-                    Text(
-                      'Авто: ${shipment.vehicleNumber.isEmpty ? '—' : shipment.vehicleNumber} · '
-                      'Водитель: ${shipment.driverName.isEmpty ? '—' : shipment.driverName}',
-                    ),
-                  const Divider(),
-                  for (final line in shipment.lines)
-                    Padding(
-                      padding: const EdgeInsets.only(bottom: 4),
-                      child: Text(
-                        '${line.itemName}: ${line.quantity} ${line.unit} × '
-                        '${_money(line.unitPrice)} = ${_money(line.lineTotal)} ${shipment.currency}',
-                      ),
-                    ),
-                  if (shipment.documents.isNotEmpty) ...[
-                    const SizedBox(height: 6),
-                    Text(
-                      'Документы: ${shipment.documents.map((document) => '${_shipmentDocumentTypes[document.type] ?? document.type} № ${document.number}').join(', ')}',
-                    ),
-                  ],
-                ],
+          Padding(
+            padding: const EdgeInsets.fromLTRB(20, 12, 20, 4),
+            child: Align(
+              alignment: Alignment.centerLeft,
+              child: FilledButton.icon(
+                onPressed: _createShipment,
+                icon: const Icon(Icons.add),
+                label: const Text('Создать отгрузку'),
               ),
             ),
           ),
+        Padding(
+          padding: const EdgeInsets.symmetric(horizontal: 12),
+          child: _shipmentFilters(
+            warehouseNumbers: warehouseNumbers,
+            storekeepers: storekeepers,
+            visibleCount: shipments.length,
+          ),
+        ),
+        _shipmentTableHeader(),
+        Expanded(
+          child: shipments.isEmpty
+              ? const Center(child: Text('По выбранным фильтрам отгрузок нет.'))
+              : ListView(
+                  padding: const EdgeInsets.fromLTRB(20, 8, 20, 20),
+                  children: _shipmentListItems(shipments),
+                ),
+        ),
       ],
     );
   }
 
-  Future<void> _createShipment() async {
+  List<Widget> _shipmentListItems(List<StockShipmentRecord> shipments) {
+    if (_shipmentGroupBy == 'none') {
+      return [for (final shipment in shipments) _shipmentListItem(shipment)];
+    }
+    final groups = <String, List<StockShipmentRecord>>{};
+    for (final shipment in shipments) {
+      final key = switch (_shipmentGroupBy) {
+        'warehouse' => shipment.warehouseNumber,
+        'recipient' => shipment.counterpartyName,
+        _ => shipment.shipmentDate,
+      };
+      groups.putIfAbsent(key, () => []).add(shipment);
+    }
+    return [
+      for (final entry in groups.entries) ...[
+        _shipmentGroupHeader(entry.key, entry.value),
+        for (final shipment in entry.value) _shipmentListItem(shipment),
+      ],
+    ];
+  }
+
+  Widget _shipmentGroupHeader(
+    String value,
+    List<StockShipmentRecord> shipments,
+  ) {
+    final title = switch (_shipmentGroupBy) {
+      'warehouse' => 'Склад № $value',
+      'recipient' => value,
+      _ => _shipmentDate(value),
+    };
+    final total = shipments.fold<double>(
+      0,
+      (sum, shipment) => sum + (double.tryParse(shipment.totalAmount) ?? 0),
+    );
+    return Container(
+      margin: const EdgeInsets.only(bottom: 6, top: 4),
+      padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 10),
+      decoration: BoxDecoration(
+        color: const Color(0xFFDBEAFE),
+        borderRadius: BorderRadius.circular(10),
+        border: Border.all(color: const Color(0xFFBFDBFE)),
+      ),
+      child: Row(
+        children: [
+          Icon(
+            switch (_shipmentGroupBy) {
+              'warehouse' => Icons.warehouse_outlined,
+              'recipient' => Icons.person_outline,
+              _ => Icons.calendar_today_outlined,
+            },
+            size: 18,
+            color: Colors.blue.shade800,
+          ),
+          const SizedBox(width: 8),
+          Expanded(
+            child: Text(
+              title,
+              style: TextStyle(
+                color: Colors.blue.shade900,
+                fontWeight: FontWeight.w800,
+              ),
+            ),
+          ),
+          Text(
+            '${shipments.length} отгр. · ${_money(total.toString())} BYN',
+            style: TextStyle(
+              color: Colors.blue.shade900,
+              fontSize: 12,
+              fontWeight: FontWeight.w700,
+            ),
+          ),
+        ],
+      ),
+    );
+  }
+
+  Widget _shipmentListItem(StockShipmentRecord shipment) {
+    final isExpanded = _expandedShipmentIds.contains(shipment.id);
+    return Column(
+      children: [
+        _shipmentCompactRow(shipment, isExpanded: isExpanded),
+        if (isExpanded) ...[
+          const SizedBox(height: 4),
+          _shipmentCard(shipment, showActions: false),
+        ],
+      ],
+    );
+  }
+
+  Widget _shipmentTableHeader() => LayoutBuilder(
+    builder: (context, constraints) {
+      if (constraints.maxWidth < 1000) return const SizedBox.shrink();
+      const headingStyle = TextStyle(
+        color: Color(0xFF475569),
+        fontSize: 11,
+        fontWeight: FontWeight.w800,
+        letterSpacing: 0.3,
+      );
+      return Padding(
+        padding: const EdgeInsets.fromLTRB(62, 8, 30, 4),
+        child: Row(
+          children: const [
+            Expanded(flex: 2, child: Text('№ ОТГРУЗКИ', style: headingStyle)),
+            Expanded(flex: 3, child: Text('ПОЛУЧАТЕЛЬ', style: headingStyle)),
+            Expanded(flex: 3, child: Text('ПЕРЕВОЗЧИК', style: headingStyle)),
+            Expanded(flex: 2, child: Text('СУММА', style: headingStyle)),
+            Expanded(flex: 2, child: Text('ОПЛАТА', style: headingStyle)),
+            Expanded(flex: 3, child: Text('ПОЗИЦИИ', style: headingStyle)),
+            SizedBox(width: 96),
+          ],
+        ),
+      );
+    },
+  );
+
+  List<StockShipmentRecord> _filteredShipments(
+    List<String> warehouseNumbers,
+    List<String> storekeepers,
+  ) {
+    final warehouseFilter = warehouseNumbers.contains(_shipmentWarehouseFilter)
+        ? _shipmentWarehouseFilter
+        : '';
+    final storekeeperFilter = storekeepers.contains(_shipmentStorekeeperFilter)
+        ? _shipmentStorekeeperFilter
+        : '';
+    final nameFilter = _shipmentNameFilterController.text.trim().toLowerCase();
+    final unpFilter = _shipmentUnpFilterController.text.trim().toLowerCase();
+    final documentFilter = _shipmentDocumentFilterController.text
+        .trim()
+        .toLowerCase();
+    final shipments = _shipments.where((shipment) {
+      if (warehouseFilter.isNotEmpty &&
+          shipment.warehouseNumber != warehouseFilter) {
+        return false;
+      }
+      if (storekeeperFilter.isNotEmpty &&
+          shipment.storekeeperName != storekeeperFilter) {
+        return false;
+      }
+      if (nameFilter.isNotEmpty &&
+          !shipment.counterpartyName.toLowerCase().contains(nameFilter)) {
+        return false;
+      }
+      if (unpFilter.isNotEmpty &&
+          !shipment.counterpartyUnp.toLowerCase().contains(unpFilter)) {
+        return false;
+      }
+      if (documentFilter.isNotEmpty &&
+          !shipment.documents.any(
+            (document) =>
+                document.number.toLowerCase().contains(documentFilter),
+          )) {
+        return false;
+      }
+      return true;
+    }).toList();
+
+    shipments.sort((first, second) {
+      final result = _shipmentSortBy == 'date'
+          ? first.shipmentDate.compareTo(second.shipmentDate)
+          : first.shipmentNumber.compareTo(second.shipmentNumber);
+      return _shipmentSortDescending ? -result : result;
+    });
+    return shipments;
+  }
+
+  Widget _shipmentFilters({
+    required List<String> warehouseNumbers,
+    required List<String> storekeepers,
+    required int visibleCount,
+  }) => Card(
+    color: const Color(0xFFF1F5F9),
+    child: Padding(
+      padding: const EdgeInsets.all(14),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          Row(
+            children: [
+              const Icon(Icons.filter_list, color: Color(0xFF334155)),
+              const SizedBox(width: 8),
+              const Expanded(
+                child: Text(
+                  'Фильтры и сортировка',
+                  style: TextStyle(
+                    color: Color(0xFF0F172A),
+                    fontWeight: FontWeight.w800,
+                  ),
+                ),
+              ),
+              Text(
+                '$visibleCount из ${_shipments.length}',
+                style: const TextStyle(
+                  color: Color(0xFF475569),
+                  fontWeight: FontWeight.w600,
+                ),
+              ),
+              const SizedBox(width: 4),
+              IconButton(
+                tooltip: 'Сбросить фильтры и сортировку',
+                onPressed: _resetShipmentFilters,
+                icon: const Icon(Icons.filter_alt_off_outlined),
+              ),
+            ],
+          ),
+          const SizedBox(height: 10),
+          SingleChildScrollView(
+            scrollDirection: Axis.horizontal,
+            child: Row(
+              children: [
+                SizedBox(
+                  width: 210,
+                  child: TextField(
+                    key: const ValueKey('shipment-name-filter'),
+                    controller: _shipmentNameFilterController,
+                    decoration: const InputDecoration(
+                      labelText: 'Наименование получателя',
+                      prefixIcon: Icon(Icons.person_search_outlined),
+                      isDense: true,
+                    ),
+                    onChanged: (_) => setState(() {}),
+                  ),
+                ),
+                const SizedBox(width: 10),
+                SizedBox(
+                  width: 170,
+                  child: TextField(
+                    key: const ValueKey('shipment-unp-filter'),
+                    controller: _shipmentUnpFilterController,
+                    decoration: const InputDecoration(
+                      labelText: 'УНП',
+                      prefixIcon: Icon(Icons.badge_outlined),
+                      isDense: true,
+                    ),
+                    onChanged: (_) => setState(() {}),
+                  ),
+                ),
+                const SizedBox(width: 10),
+                SizedBox(
+                  width: 190,
+                  child: TextField(
+                    key: const ValueKey('shipment-document-filter'),
+                    controller: _shipmentDocumentFilterController,
+                    decoration: const InputDecoration(
+                      labelText: 'Накладная / ТТН',
+                      prefixIcon: Icon(Icons.receipt_long_outlined),
+                      isDense: true,
+                    ),
+                    onChanged: (_) => setState(() {}),
+                  ),
+                ),
+                const SizedBox(width: 10),
+                SizedBox(
+                  width: 190,
+                  child: _shipmentFilterDropdown(
+                    label: 'Склад',
+                    value: warehouseNumbers.contains(_shipmentWarehouseFilter)
+                        ? _shipmentWarehouseFilter
+                        : '',
+                    options: warehouseNumbers,
+                    onChanged: (value) =>
+                        setState(() => _shipmentWarehouseFilter = value ?? ''),
+                  ),
+                ),
+                const SizedBox(width: 10),
+                SizedBox(
+                  width: 210,
+                  child: _shipmentFilterDropdown(
+                    label: 'Кладовщик',
+                    value: storekeepers.contains(_shipmentStorekeeperFilter)
+                        ? _shipmentStorekeeperFilter
+                        : '',
+                    options: storekeepers,
+                    onChanged: (value) => setState(
+                      () => _shipmentStorekeeperFilter = value ?? '',
+                    ),
+                  ),
+                ),
+                const SizedBox(width: 10),
+                SizedBox(
+                  width: 240,
+                  child: Row(
+                    children: [
+                      Expanded(
+                        child: DropdownButtonFormField<String>(
+                          key: ValueKey(_shipmentSortBy),
+                          initialValue: _shipmentSortBy,
+                          isExpanded: true,
+                          decoration: const InputDecoration(
+                            labelText: 'Сортировать по',
+                            isDense: true,
+                          ),
+                          items: const [
+                            DropdownMenuItem(
+                              value: 'number',
+                              child: Text('Номеру отгрузки'),
+                            ),
+                            DropdownMenuItem(
+                              value: 'date',
+                              child: Text('Дате отгрузки'),
+                            ),
+                          ],
+                          onChanged: (value) {
+                            if (value != null) {
+                              setState(() => _shipmentSortBy = value);
+                            }
+                          },
+                        ),
+                      ),
+                      IconButton(
+                        tooltip: _shipmentSortDescending
+                            ? 'По убыванию'
+                            : 'По возрастанию',
+                        onPressed: () => setState(
+                          () => _shipmentSortDescending =
+                              !_shipmentSortDescending,
+                        ),
+                        icon: Icon(
+                          _shipmentSortDescending
+                              ? Icons.arrow_downward
+                              : Icons.arrow_upward,
+                        ),
+                      ),
+                    ],
+                  ),
+                ),
+                const SizedBox(width: 10),
+                SizedBox(
+                  width: 210,
+                  child: DropdownButtonFormField<String>(
+                    key: ValueKey(_shipmentGroupBy),
+                    initialValue: _shipmentGroupBy,
+                    isExpanded: true,
+                    decoration: const InputDecoration(
+                      labelText: 'Группировать',
+                      isDense: true,
+                    ),
+                    items: const [
+                      DropdownMenuItem(value: 'date', child: Text('По дате')),
+                      DropdownMenuItem(
+                        value: 'warehouse',
+                        child: Text('По складу'),
+                      ),
+                      DropdownMenuItem(
+                        value: 'recipient',
+                        child: Text('По получателю'),
+                      ),
+                      DropdownMenuItem(
+                        value: 'none',
+                        child: Text('Без группировки'),
+                      ),
+                    ],
+                    onChanged: (value) {
+                      if (value != null) {
+                        setState(() => _shipmentGroupBy = value);
+                      }
+                    },
+                  ),
+                ),
+              ],
+            ),
+          ),
+        ],
+      ),
+    ),
+  );
+
+  Widget _shipmentFilterDropdown({
+    required String label,
+    required String value,
+    required List<String> options,
+    required ValueChanged<String?> onChanged,
+  }) => DropdownButtonFormField<String>(
+    key: ValueKey('$label:$value:${options.join('|')}'),
+    initialValue: value,
+    isExpanded: true,
+    decoration: InputDecoration(labelText: label, isDense: true),
+    items: [
+      DropdownMenuItem(value: '', child: Text('Все: $label')),
+      for (final option in options)
+        DropdownMenuItem(value: option, child: Text(option)),
+    ],
+    onChanged: onChanged,
+  );
+
+  void _resetShipmentFilters() {
+    setState(() {
+      _shipmentNameFilterController.clear();
+      _shipmentUnpFilterController.clear();
+      _shipmentDocumentFilterController.clear();
+      _shipmentWarehouseFilter = '';
+      _shipmentStorekeeperFilter = '';
+      _shipmentSortBy = 'number';
+      _shipmentSortDescending = true;
+      _shipmentGroupBy = 'date';
+      _expandedShipmentIds.clear();
+    });
+  }
+
+  Widget _shipmentCompactRow(
+    StockShipmentRecord shipment, {
+    required bool isExpanded,
+  }) {
+    final waybill = shipment.documents.where(
+      (document) => document.type == 'WAYBILL',
+    );
+    final firstWaybill = waybill.isEmpty ? null : waybill.first;
+    final firstLine = shipment.lines.isEmpty ? null : shipment.lines.first;
+    final payment =
+        _shipmentPaymentMethods[shipment.paymentMethod] ??
+        shipment.paymentMethod;
+    final carrierSummary = [
+      if (shipment.vehicleNumber.isNotEmpty) shipment.vehicleNumber,
+      if (shipment.driverName.isNotEmpty) shipment.driverName,
+      if (firstWaybill != null) 'ТТН ${firstWaybill.number}',
+    ].join(' · ');
+
+    Widget cell(String label, String value, {Color? color}) => Column(
+      crossAxisAlignment: CrossAxisAlignment.start,
+      mainAxisSize: MainAxisSize.min,
+      children: [
+        Text(
+          label,
+          style: const TextStyle(
+            color: Color(0xFF64748B),
+            fontSize: 10,
+            fontWeight: FontWeight.w700,
+          ),
+        ),
+        const SizedBox(height: 3),
+        Text(
+          value,
+          maxLines: 2,
+          overflow: TextOverflow.ellipsis,
+          style: TextStyle(
+            color: color ?? const Color(0xFF0F172A),
+            fontSize: 13,
+            fontWeight: FontWeight.w800,
+          ),
+        ),
+      ],
+    );
+
+    final actions = GestureDetector(
+      behavior: HitTestBehavior.opaque,
+      onTap: () {},
+      child: Row(
+        mainAxisAlignment: MainAxisAlignment.end,
+        mainAxisSize: MainAxisSize.min,
+        children: [
+          if (widget.canWrite) ...[
+            IconButton(
+              tooltip: 'Изменить отгрузку',
+              visualDensity: VisualDensity.compact,
+              onPressed: () => _createShipment(shipment),
+              icon: const Icon(Icons.edit_outlined, color: Color(0xFF1D4ED8)),
+            ),
+            IconButton(
+              tooltip: 'Удалить отгрузку',
+              visualDensity: VisualDensity.compact,
+              onPressed: () => _deleteShipment(shipment),
+              icon: const Icon(Icons.delete_outline, color: Color(0xFFB91C1C)),
+            ),
+          ],
+        ],
+      ),
+    );
+
+    return Card(
+      margin: const EdgeInsets.only(bottom: 5),
+      clipBehavior: Clip.antiAlias,
+      shape: RoundedRectangleBorder(
+        borderRadius: BorderRadius.circular(10),
+        side: BorderSide(
+          color: isExpanded ? const Color(0xFF60A5FA) : const Color(0xFFCBD5E1),
+        ),
+      ),
+      child: InkWell(
+        onTap: () => setState(() {
+          if (isExpanded) {
+            _expandedShipmentIds.remove(shipment.id);
+          } else {
+            _expandedShipmentIds.add(shipment.id);
+          }
+        }),
+        child: Padding(
+          padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 8),
+          child: LayoutBuilder(
+            builder: (context, constraints) {
+              final toggle = IconButton(
+                tooltip: isExpanded
+                    ? 'Скрыть детали отгрузки'
+                    : 'Показать детали отгрузки',
+                visualDensity: VisualDensity.compact,
+                onPressed: () => setState(() {
+                  if (isExpanded) {
+                    _expandedShipmentIds.remove(shipment.id);
+                  } else {
+                    _expandedShipmentIds.add(shipment.id);
+                  }
+                }),
+                icon: Icon(
+                  isExpanded
+                      ? Icons.keyboard_arrow_up
+                      : Icons.keyboard_arrow_down,
+                  color: const Color(0xFF1D4ED8),
+                ),
+              );
+              final numberCell = cell(
+                '№ ${shipment.shipmentNumber.toString().padLeft(6, '0')}',
+                _shipmentDate(shipment.shipmentDate),
+                color: const Color(0xFF1D4ED8),
+              );
+              final recipientCell = cell(
+                'ПОЛУЧАТЕЛЬ',
+                shipment.counterpartyName,
+              );
+              final carrierCell = cell(
+                'ПЕРЕВОЗЧИК · ТТН',
+                carrierSummary.isEmpty ? 'Не указан' : carrierSummary,
+                color: const Color(0xFF166534),
+              );
+              final totalCell = cell(
+                'СУММА',
+                '${_money(shipment.totalAmount)} ${shipment.currency}',
+                color: const Color(0xFF15803D),
+              );
+              final paymentCell = cell('ОПЛАТА', payment);
+              final linesCell = cell(
+                'ПОЗИЦИИ · ${_shipmentRecordQuantitySummary(shipment.lines)}',
+                firstLine == null
+                    ? 'Нет позиций'
+                    : '${firstLine.itemName} · ${firstLine.quantity} ${firstLine.unit}'
+                          '${shipment.lines.length > 1 ? ' + ещё ${shipment.lines.length - 1}' : ''}',
+                color: const Color(0xFF92400E),
+              );
+
+              if (constraints.maxWidth >= 1000) {
+                return Row(
+                  children: [
+                    SizedBox(width: 32, child: toggle),
+                    Expanded(flex: 2, child: numberCell),
+                    Expanded(flex: 3, child: recipientCell),
+                    Expanded(flex: 3, child: carrierCell),
+                    Expanded(flex: 2, child: totalCell),
+                    Expanded(flex: 2, child: paymentCell),
+                    Expanded(flex: 3, child: linesCell),
+                    SizedBox(width: 96, child: actions),
+                  ],
+                );
+              }
+              final cellWidth = (constraints.maxWidth - 48)
+                  .clamp(180.0, 260.0)
+                  .toDouble();
+              return Wrap(
+                spacing: 12,
+                runSpacing: 10,
+                crossAxisAlignment: WrapCrossAlignment.center,
+                children: [
+                  toggle,
+                  SizedBox(width: cellWidth, child: numberCell),
+                  SizedBox(width: cellWidth, child: recipientCell),
+                  SizedBox(width: cellWidth, child: carrierCell),
+                  SizedBox(width: cellWidth, child: totalCell),
+                  SizedBox(width: cellWidth, child: paymentCell),
+                  SizedBox(width: cellWidth, child: linesCell),
+                  actions,
+                ],
+              );
+            },
+          ),
+        ),
+      ),
+    );
+  }
+
+  Widget _shipmentCard(
+    StockShipmentRecord shipment, {
+    bool showActions = true,
+  }) {
+    final shipmentInfo = _shipmentColumn(
+      color: const Color(0xFFEFF6FF),
+      title: 'Отгрузка',
+      titleColor: Colors.blue.shade800,
+      icon: Icons.local_shipping_outlined,
+      children: [
+        Text(
+          '№ ${shipment.shipmentNumber.toString().padLeft(6, '0')}',
+          style: Theme.of(context).textTheme.titleLarge?.copyWith(
+            color: Colors.blue.shade900,
+            fontWeight: FontWeight.w900,
+          ),
+        ),
+        const SizedBox(height: 6),
+        _shipmentInfoChip(
+          Icons.calendar_month_outlined,
+          shipment.shipmentDate,
+          color: Colors.blue.shade800,
+          emphasize: true,
+        ),
+        const SizedBox(height: 7),
+        _shipmentInfoChip(
+          Icons.warehouse_outlined,
+          'Склад № ${shipment.warehouseNumber}',
+          color: Colors.blue.shade800,
+        ),
+        const SizedBox(height: 7),
+        _shipmentInfoChip(
+          Icons.badge_outlined,
+          shipment.storekeeperName,
+          color: Colors.blue.shade800,
+        ),
+      ],
+    );
+    final recipient = _shipmentColumn(
+      color: const Color(0xFFF1F5F9),
+      title: 'Получатель',
+      titleColor: const Color(0xFF334155),
+      icon: Icons.person_outline,
+      children: [
+        Text(
+          shipment.counterpartyName,
+          style: Theme.of(context).textTheme.titleMedium?.copyWith(
+            color: const Color(0xFF0F172A),
+            fontWeight: FontWeight.w900,
+          ),
+        ),
+        const SizedBox(height: 5),
+        _shipmentInfoChip(
+          Icons.badge_outlined,
+          'УНП: ${shipment.counterpartyUnp.isEmpty ? '—' : shipment.counterpartyUnp}',
+          color: const Color(0xFF475569),
+          emphasize: true,
+        ),
+        if (shipment.counterpartyContactPerson.isNotEmpty) ...[
+          const SizedBox(height: 7),
+          _shipmentInfoChip(
+            Icons.person_pin_outlined,
+            shipment.counterpartyContactPerson,
+            color: const Color(0xFF475569),
+          ),
+        ],
+        const SizedBox(height: 7),
+        _shipmentInfoChip(
+          Icons.phone_outlined,
+          shipment.counterpartyPhone.isEmpty
+              ? 'Телефон не указан'
+              : shipment.counterpartyPhone,
+          color: const Color(0xFF475569),
+        ),
+      ],
+    );
+    final carrier = _shipmentColumn(
+      color: const Color(0xFFECFDF3),
+      title: 'Перевозчик',
+      titleColor: const Color(0xFF166534),
+      icon: Icons.local_shipping_outlined,
+      children: [
+        _shipmentInfoChip(
+          Icons.directions_car_outlined,
+          shipment.vehicleNumber.isEmpty
+              ? 'Номер авто не указан'
+              : shipment.vehicleNumber,
+          color: const Color(0xFF166534),
+          emphasize: true,
+        ),
+        const SizedBox(height: 7),
+        _shipmentInfoChip(
+          Icons.person_pin_outlined,
+          shipment.driverName.isEmpty
+              ? 'Водитель не указан'
+              : shipment.driverName,
+          color: const Color(0xFF166534),
+          emphasize: true,
+        ),
+        for (final document in shipment.documents.where(
+          (document) => document.type == 'WAYBILL',
+        )) ...[
+          const SizedBox(height: 7),
+          _shipmentInfoChip(
+            Icons.receipt_long_outlined,
+            'ТТН № ${document.number}'
+            '${document.documentDate.isEmpty ? '' : ' · ${_shipmentDate(document.documentDate)}'}',
+            color: const Color(0xFF166534),
+            emphasize: true,
+          ),
+        ],
+        if (!shipment.documents.any(
+          (document) => document.type == 'WAYBILL',
+        )) ...[
+          const SizedBox(height: 7),
+          _shipmentInfoChip(
+            Icons.receipt_long_outlined,
+            'ТТН не указана',
+            color: const Color(0xFF166534),
+          ),
+        ],
+      ],
+    );
+    final lines = _shipmentColumn(
+      color: const Color(0xFFFFFBEB),
+      title: 'Позиции отгрузки',
+      titleColor: const Color(0xFF92400E),
+      icon: Icons.inventory_2_outlined,
+      titleTrailing: Text(
+        '${shipment.lines.length} поз.',
+        style: const TextStyle(
+          color: Color(0xFF92400E),
+          fontWeight: FontWeight.w700,
+        ),
+      ),
+      children: [
+        for (final line in shipment.lines.take(3))
+          Padding(
+            padding: const EdgeInsets.only(bottom: 6),
+            child: Row(
+              children: [
+                Expanded(
+                  child: Text(
+                    line.itemName,
+                    maxLines: 1,
+                    overflow: TextOverflow.ellipsis,
+                    style: const TextStyle(fontWeight: FontWeight.w600),
+                  ),
+                ),
+                const SizedBox(width: 8),
+                Text('${line.quantity} ${line.unit}'),
+                const SizedBox(width: 12),
+                Text(
+                  '${_money(line.lineTotal)} ${shipment.currency}',
+                  style: const TextStyle(
+                    color: Color(0xFF92400E),
+                    fontWeight: FontWeight.w700,
+                  ),
+                ),
+              ],
+            ),
+          ),
+        if (shipment.lines.length > 3)
+          Padding(
+            padding: const EdgeInsets.only(bottom: 6),
+            child: Text(
+              'Еще ${shipment.lines.length - 3} позиций',
+              style: TextStyle(color: Colors.brown.shade700),
+            ),
+          ),
+        const Divider(height: 18),
+        Wrap(
+          spacing: 6,
+          runSpacing: 4,
+          children: [
+            _shipmentSummaryChip(
+              Icons.scale_outlined,
+              _shipmentRecordQuantitySummary(shipment.lines),
+            ),
+            _shipmentSummaryChip(
+              Icons.payments_outlined,
+              '${_money(shipment.totalAmount)} ${shipment.currency}',
+              emphasized: true,
+            ),
+          ],
+        ),
+        Container(
+          width: double.infinity,
+          margin: const EdgeInsets.only(top: 8),
+          padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 8),
+          decoration: BoxDecoration(
+            color: const Color(0xFFEFF6FF),
+            borderRadius: BorderRadius.circular(8),
+            border: Border.all(color: const Color(0xFFBFDBFE)),
+          ),
+          child: Wrap(
+            spacing: 8,
+            runSpacing: 4,
+            crossAxisAlignment: WrapCrossAlignment.center,
+            children: [
+              Icon(
+                Icons.account_balance_wallet_outlined,
+                size: 18,
+                color: Colors.blue.shade800,
+              ),
+              const Text(
+                'Способ оплаты:',
+                style: TextStyle(
+                  color: Color(0xFF1E3A8A),
+                  fontWeight: FontWeight.w600,
+                ),
+              ),
+              Text(
+                _shipmentPaymentMethods[shipment.paymentMethod] ??
+                    shipment.paymentMethod,
+                style: TextStyle(
+                  color: Colors.blue.shade900,
+                  fontWeight: FontWeight.w800,
+                ),
+              ),
+            ],
+          ),
+        ),
+        if (shipment.documents.any(
+          (document) => document.type != 'WAYBILL',
+        )) ...[
+          const SizedBox(height: 8),
+          Wrap(
+            spacing: 6,
+            runSpacing: 4,
+            children: [
+              for (final document in shipment.documents.where(
+                (document) => document.type != 'WAYBILL',
+              ))
+                Chip(
+                  visualDensity: VisualDensity.compact,
+                  avatar: const Icon(Icons.description_outlined, size: 16),
+                  label: Text(
+                    '${_shipmentDocumentTypes[document.type] ?? document.type} № ${document.number}',
+                  ),
+                ),
+            ],
+          ),
+        ],
+      ],
+    );
+    final actions = !showActions
+        ? const SizedBox.shrink()
+        : Column(
+            crossAxisAlignment: CrossAxisAlignment.stretch,
+            children: [
+              if (widget.canWrite) ...[
+                FilledButton.icon(
+                  style: FilledButton.styleFrom(
+                    backgroundColor: Colors.blue.shade700,
+                    foregroundColor: Colors.white,
+                  ),
+                  onPressed: () => _createShipment(shipment),
+                  icon: const Icon(Icons.edit_outlined),
+                  label: const Text('Изменить'),
+                ),
+                const SizedBox(height: 6),
+                FilledButton.icon(
+                  style: FilledButton.styleFrom(
+                    backgroundColor: Colors.red.shade700,
+                    foregroundColor: Colors.white,
+                  ),
+                  onPressed: () => _deleteShipment(shipment),
+                  icon: const Icon(Icons.delete_outline),
+                  label: const Text('Удалить'),
+                ),
+              ] else
+                const Text(
+                  'Только просмотр',
+                  textAlign: TextAlign.center,
+                  style: TextStyle(color: Color(0xFF64748B)),
+                ),
+            ],
+          );
+
+    return Card(
+      margin: const EdgeInsets.only(bottom: 12),
+      clipBehavior: Clip.antiAlias,
+      shape: RoundedRectangleBorder(
+        borderRadius: BorderRadius.circular(14),
+        side: const BorderSide(color: Color(0xFFCBD5E1)),
+      ),
+      child: Padding(
+        padding: const EdgeInsets.all(10),
+        child: LayoutBuilder(
+          builder: (context, constraints) {
+            if (constraints.hasBoundedWidth && constraints.maxWidth >= 1100) {
+              return IntrinsicHeight(
+                child: Row(
+                  crossAxisAlignment: CrossAxisAlignment.stretch,
+                  children: [
+                    Expanded(flex: 3, child: shipmentInfo),
+                    const SizedBox(width: 10),
+                    Expanded(flex: 3, child: recipient),
+                    const SizedBox(width: 10),
+                    Expanded(flex: 3, child: carrier),
+                    const SizedBox(width: 10),
+                    Expanded(flex: 5, child: lines),
+                    if (showActions) ...[
+                      const SizedBox(width: 10),
+                      SizedBox(width: 145, child: Center(child: actions)),
+                    ],
+                  ],
+                ),
+              );
+            }
+            return Column(
+              crossAxisAlignment: CrossAxisAlignment.stretch,
+              children: [
+                shipmentInfo,
+                const SizedBox(height: 8),
+                recipient,
+                const SizedBox(height: 8),
+                carrier,
+                const SizedBox(height: 8),
+                lines,
+                if (showActions) ...[const SizedBox(height: 8), actions],
+              ],
+            );
+          },
+        ),
+      ),
+    );
+  }
+
+  Widget _shipmentColumn({
+    required Color color,
+    required Color titleColor,
+    required String title,
+    required IconData icon,
+    required List<Widget> children,
+    Widget? titleTrailing,
+  }) => Container(
+    padding: const EdgeInsets.all(16),
+    decoration: BoxDecoration(
+      color: color,
+      borderRadius: BorderRadius.circular(10),
+    ),
+    child: Column(
+      crossAxisAlignment: CrossAxisAlignment.start,
+      children: [
+        Row(
+          children: [
+            Icon(icon, size: 18, color: titleColor),
+            const SizedBox(width: 7),
+            Expanded(
+              child: Text(
+                title,
+                style: TextStyle(
+                  color: titleColor,
+                  fontSize: 15,
+                  fontWeight: FontWeight.w900,
+                  letterSpacing: 0.2,
+                ),
+              ),
+            ),
+            ?titleTrailing,
+          ],
+        ),
+        const SizedBox(height: 10),
+        ...children,
+      ],
+    ),
+  );
+
+  Widget _shipmentInfoChip(
+    IconData icon,
+    String label, {
+    Color color = Colors.blue,
+    bool emphasize = false,
+  }) => Row(
+    children: [
+      Icon(icon, size: emphasize ? 18 : 16, color: color),
+      const SizedBox(width: 6),
+      Expanded(
+        child: Text(
+          label,
+          style: TextStyle(
+            color: color,
+            fontSize: emphasize ? 14 : 13,
+            fontWeight: emphasize ? FontWeight.w900 : FontWeight.w700,
+          ),
+        ),
+      ),
+    ],
+  );
+
+  String _shipmentDate(String value) =>
+      value.length > 10 ? value.substring(0, 10) : value;
+
+  Widget _shipmentSummaryChip(
+    IconData icon,
+    String label, {
+    bool emphasized = false,
+  }) => Container(
+    padding: const EdgeInsets.symmetric(horizontal: 9, vertical: 6),
+    decoration: BoxDecoration(
+      color: emphasized ? const Color(0xFFDCFCE7) : const Color(0xFFFEF3C7),
+      borderRadius: BorderRadius.circular(20),
+    ),
+    child: Row(
+      mainAxisSize: MainAxisSize.min,
+      children: [
+        Icon(
+          icon,
+          size: 16,
+          color: emphasized ? const Color(0xFF15803D) : const Color(0xFF92400E),
+        ),
+        const SizedBox(width: 5),
+        Text(
+          label,
+          style: TextStyle(
+            color: emphasized
+                ? const Color(0xFF166534)
+                : const Color(0xFF78350F),
+            fontWeight: FontWeight.w700,
+          ),
+        ),
+      ],
+    ),
+  );
+
+  String _shipmentRecordQuantitySummary(List<StockShipmentLineRecord> lines) {
+    final totals = <String, double>{};
+    for (final line in lines) {
+      final quantity = double.tryParse(line.quantity) ?? 0;
+      totals.update(
+        line.unit,
+        (total) => total + quantity,
+        ifAbsent: () => quantity,
+      );
+    }
+    if (totals.isEmpty) return '0';
+    return totals.entries
+        .map((entry) => '${_formatQuantity(entry.value)} ${entry.key}')
+        .join(' · ');
+  }
+
+  String _formatQuantity(double quantity) =>
+      quantity == quantity.roundToDouble()
+      ? quantity.toStringAsFixed(0)
+      : quantity
+            .toStringAsFixed(3)
+            .replaceFirst(RegExp(r'0+$'), '')
+            .replaceFirst(RegExp(r'\.$'), '');
+
+  Future<void> _deleteShipment(StockShipmentRecord shipment) async {
+    final confirmed = await showDialog<bool>(
+      context: context,
+      builder: (dialogContext) => AlertDialog(
+        title: const Text('Удалить отгрузку?'),
+        content: Text(
+          'Отгрузка от ${shipment.shipmentDate} для '
+          '${shipment.counterpartyName} будет удалена, а количество товара '
+          'вернется на склад.',
+        ),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.pop(dialogContext, false),
+            child: const Text('Отмена'),
+          ),
+          FilledButton(
+            style: FilledButton.styleFrom(
+              backgroundColor: Colors.red.shade700,
+              foregroundColor: Colors.white,
+            ),
+            onPressed: () => Navigator.pop(dialogContext, true),
+            child: const Text('Удалить'),
+          ),
+        ],
+      ),
+    );
+    if (confirmed != true) return;
+    try {
+      await _service.deleteShipment(shipment.id);
+      await _load();
+      if (!mounted) return;
+      ScaffoldMessenger.of(context).showSnackBar(
+        const SnackBar(
+          content: Text('Отгрузка удалена, остатки возвращены на склад'),
+        ),
+      );
+    } catch (error) {
+      if (!mounted) return;
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(content: Text('Не удалось удалить отгрузку: $error')),
+      );
+    }
+  }
+
+  Future<void> _createShipment([StockShipmentRecord? shipment]) async {
     List<StockWarehouseRecord> warehouses;
     List<StockShipmentItemOption> items;
     var buyers = <BuyerRecord>[];
@@ -811,6 +1869,40 @@ class _StockPageState extends State<StockPage> {
         SnackBar(content: Text('Не удалось загрузить данные отгрузки: $error')),
       );
       return;
+    }
+    if (shipment != null) {
+      final editableItems = [...items];
+      for (final line in shipment.lines) {
+        final index = editableItems.indexWhere(
+          (item) => item.id == line.itemId,
+        );
+        if (index < 0) {
+          editableItems.add(
+            StockShipmentItemOption(
+              id: line.itemId,
+              name: line.itemName,
+              unit: line.unit,
+              categoryName: '',
+              warehouseQuantities: {shipment.warehouseId: line.quantity},
+            ),
+          );
+          continue;
+        }
+        final existing = editableItems[index];
+        final quantities = {...existing.warehouseQuantities};
+        final available =
+            existing.availableAt(shipment.warehouseId) +
+            (double.tryParse(line.quantity) ?? 0);
+        quantities[shipment.warehouseId] = available.toString();
+        editableItems[index] = StockShipmentItemOption(
+          id: existing.id,
+          name: existing.name,
+          unit: existing.unit,
+          categoryName: existing.categoryName,
+          warehouseQuantities: quantities,
+        );
+      }
+      items = editableItems;
     }
     if (!mounted) return;
     if (!widget.canReadBuyers && !widget.canWriteBuyers) {
@@ -861,41 +1953,68 @@ class _StockPageState extends State<StockPage> {
       return;
     }
 
-    var warehouseId = warehouseWithStock.id;
-    var counterpartyType = 'LEGAL_ENTITY';
+    var warehouseId =
+        warehouses.any((warehouse) => warehouse.id == shipment?.warehouseId)
+        ? shipment!.warehouseId
+        : warehouseWithStock.id;
+    var counterpartyType = shipment?.counterpartyType ?? 'LEGAL_ENTITY';
+    var paymentMethod = shipment?.paymentMethod ?? 'CASHLESS';
     var buyerCountry = 'RB';
-    var shipmentDate = DateTime.now();
+    var shipmentDate =
+        DateTime.tryParse(shipment?.shipmentDate ?? '') ?? DateTime.now();
     final formKey = GlobalKey<FormState>();
-    BuyerRecord? selectedBuyer = buyers.firstOrNull;
+    BuyerRecord? selectedBuyer = shipment == null
+        ? buyers.firstOrNull
+        : buyers.where((buyer) => buyer.id == shipment.buyerId).firstOrNull;
     var creatingNewBuyer = selectedBuyer == null;
     var selectedBuyerOption = selectedBuyer?.id ?? _newBuyerOption;
     final counterpartyName = TextEditingController(
-      text: selectedBuyer?.name ?? '',
+      text: shipment?.counterpartyName ?? selectedBuyer?.name ?? '',
     );
     final counterpartyUnp = TextEditingController(
-      text: selectedBuyer?.taxId ?? '',
+      text: shipment?.counterpartyUnp ?? selectedBuyer?.taxId ?? '',
     );
     final counterpartyAddress = TextEditingController(
-      text: selectedBuyer?.address ?? '',
+      text: shipment?.counterpartyAddress ?? selectedBuyer?.address ?? '',
     );
     final counterpartyPhone = TextEditingController(
-      text: selectedBuyer?.phone ?? '',
+      text: shipment?.counterpartyPhone ?? selectedBuyer?.phone ?? '',
     );
     final buyerEmail = TextEditingController(text: selectedBuyer?.email ?? '');
     final contactPerson = TextEditingController(
       text: selectedBuyer?.contactPerson ?? '',
     );
-    final vehicleNumber = TextEditingController();
-    final driverName = TextEditingController();
-    final lines = <_ShipmentLineInput>[
-      _ShipmentLineInput(
-        itemId: items
-            .where((item) => item.availableAt(warehouseId) > 0)
-            .firstOrNull
-            ?.id,
-      ),
-    ];
-    final documents = <_ShipmentDocumentInput>[_ShipmentDocumentInput()];
+    final vehicleNumber = TextEditingController(
+      text: shipment?.vehicleNumber ?? '',
+    );
+    final driverName = TextEditingController(text: shipment?.driverName ?? '');
+    final lines = shipment == null
+        ? <_ShipmentLineInput>[
+            _ShipmentLineInput(
+              itemId: items
+                  .where((item) => item.availableAt(warehouseId) > 0)
+                  .firstOrNull
+                  ?.id,
+            ),
+          ]
+        : [
+            for (final line in shipment.lines)
+              _ShipmentLineInput(
+                itemId: line.itemId,
+                quantity: line.quantity,
+                unitPrice: line.unitPrice,
+              ),
+          ];
+    final documents = shipment == null
+        ? <_ShipmentDocumentInput>[_ShipmentDocumentInput()]
+        : [
+            for (final document in shipment.documents)
+              _ShipmentDocumentInput(
+                type: document.type,
+                number: document.number,
+                documentDate: DateTime.tryParse(document.documentDate),
+              ),
+          ];
     final saved = await showDialog<bool>(
       context: context,
       builder: (dialogContext) => StatefulBuilder(
@@ -907,7 +2026,7 @@ class _StockPageState extends State<StockPage> {
             AlertDialog(
               constraints: const BoxConstraints(maxWidth: 1120),
               title: _dialogTitle(
-                'Новая отгрузка',
+                shipment == null ? 'Новая отгрузка' : 'Изменение отгрузки',
                 Icons.local_shipping_outlined,
               ),
               content: SizedBox(
@@ -1259,7 +2378,7 @@ class _StockPageState extends State<StockPage> {
                                         DropdownMenuItem(
                                           value: item.id,
                                           child: Text(
-                                            '${item.categoryName} · ${item.name} · '
+                                            '${item.categoryName.isEmpty ? '' : '${item.categoryName} · '}${item.name} · '
                                             'остаток ${item.availableAt(warehouseId).toStringAsFixed(3)} ${item.unit}',
                                             overflow: TextOverflow.ellipsis,
                                           ),
@@ -1346,6 +2465,30 @@ class _StockPageState extends State<StockPage> {
                             ],
                           ),
                         ),
+                        _responsiveFormFields([
+                          DropdownButtonFormField<String>(
+                            initialValue: paymentMethod,
+                            decoration: const InputDecoration(
+                              labelText: 'Способ оплаты',
+                              prefixIcon: Icon(
+                                Icons.account_balance_wallet_outlined,
+                              ),
+                            ),
+                            items: [
+                              for (final entry
+                                  in _shipmentPaymentMethods.entries)
+                                DropdownMenuItem(
+                                  value: entry.key,
+                                  child: Text(entry.value),
+                                ),
+                            ],
+                            onChanged: (value) {
+                              if (value != null) {
+                                setDialogState(() => paymentMethod = value);
+                              }
+                            },
+                          ),
+                        ], desktopColumns: 1),
                         _formSectionHeader(
                           'Документы',
                           Icons.description_outlined,
@@ -1444,17 +2587,28 @@ class _StockPageState extends State<StockPage> {
                 FilledButton(
                   onPressed: () {
                     if (!formKey.currentState!.validate()) return;
-                    final exceedsBalance = lines.any((line) {
-                      final item = availableItems
-                          .where((item) => item.id == line.itemId)
-                          .firstOrNull;
+                    final requestedByItem = <String, double>{};
+                    for (final line in lines) {
                       final requested = double.tryParse(
                         line.quantity.text.trim().replaceAll(',', '.'),
                       );
-                      return item == null ||
-                          requested == null ||
-                          requested > item.availableAt(warehouseId);
-                    });
+                      if (line.itemId != null && requested != null) {
+                        requestedByItem.update(
+                          line.itemId!,
+                          (total) => total + requested,
+                          ifAbsent: () => requested,
+                        );
+                      }
+                    }
+                    final exceedsBalance = requestedByItem.entries.any(
+                      (entry) =>
+                          (availableItems
+                                  .where((item) => item.id == entry.key)
+                                  .firstOrNull
+                                  ?.availableAt(warehouseId) ??
+                              0) <
+                          entry.value,
+                    );
                     if (exceedsBalance) {
                       ScaffoldMessenger.of(dialogContext).showSnackBar(
                         const SnackBar(
@@ -1467,7 +2621,11 @@ class _StockPageState extends State<StockPage> {
                     }
                     Navigator.pop(dialogContext, true);
                   },
-                  child: const Text('Оформить отгрузку'),
+                  child: Text(
+                    shipment == null
+                        ? 'Оформить отгрузку'
+                        : 'Сохранить изменения',
+                  ),
                 ),
               ],
             ),
@@ -1495,11 +2653,12 @@ class _StockPageState extends State<StockPage> {
         if (buyerId == null) {
           throw StateError('Для отгрузки нужно выбрать покупателя.');
         }
-        await _service.createShipment({
+        final data = <String, Object?>{
           'shipmentDate': _dateOnly(shipmentDate),
           'counterpartyType': counterpartyType,
           'buyerId': buyerId,
           'warehouseId': warehouseId,
+          'paymentMethod': paymentMethod,
           'vehicleNumber': vehicleNumber.text.trim(),
           'driverName': driverName.text.trim(),
           'lines': [
@@ -1524,18 +2683,29 @@ class _StockPageState extends State<StockPage> {
                     'documentDate': _dateOnly(document.documentDate!),
                 },
           ],
-        });
+        };
+        if (shipment == null) {
+          await _service.createShipment(data);
+        } else {
+          await _service.updateShipment(shipment.id, data);
+        }
         await _load();
         if (mounted) {
-          ScaffoldMessenger.of(
-            context,
-          ).showSnackBar(const SnackBar(content: Text('Отгрузка оформлена')));
+          ScaffoldMessenger.of(context).showSnackBar(
+            SnackBar(
+              content: Text(
+                shipment == null
+                    ? 'Отгрузка оформлена'
+                    : 'Изменения отгрузки сохранены',
+              ),
+            ),
+          );
         }
       } catch (error) {
         if (mounted) {
           final message = createdBuyer == null
-              ? 'Не удалось оформить отгрузку: $error'
-              : 'Покупатель добавлен, но отгрузка не оформлена: $error';
+              ? 'Не удалось ${shipment == null ? 'оформить' : 'изменить'} отгрузку: $error'
+              : 'Покупатель добавлен, но отгрузка не ${shipment == null ? 'оформлена' : 'изменена'}: $error';
           ScaffoldMessenger.of(context)
               .showSnackBar(SnackBar(content: Text(message)));
         }
@@ -2944,11 +4114,13 @@ class _ReceiptLineInput {
 }
 
 class _ShipmentLineInput {
-  _ShipmentLineInput({this.itemId});
+  _ShipmentLineInput({this.itemId, String? quantity, String? unitPrice})
+    : quantity = TextEditingController(text: quantity ?? ''),
+      unitPrice = TextEditingController(text: unitPrice ?? '');
 
   String? itemId;
-  final quantity = TextEditingController();
-  final unitPrice = TextEditingController();
+  final TextEditingController quantity;
+  final TextEditingController unitPrice;
 
   void dispose() {
     quantity.dispose();
@@ -2957,10 +4129,14 @@ class _ShipmentLineInput {
 }
 
 class _ShipmentDocumentInput {
-  _ShipmentDocumentInput() : type = 'WAYBILL';
+  _ShipmentDocumentInput({
+    this.type = 'WAYBILL',
+    String? number,
+    this.documentDate,
+  }) : number = TextEditingController(text: number ?? '');
 
   String type;
-  final number = TextEditingController();
+  final TextEditingController number;
   DateTime? documentDate;
 
   void dispose() => number.dispose();

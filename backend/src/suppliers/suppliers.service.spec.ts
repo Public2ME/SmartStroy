@@ -37,6 +37,9 @@ describe('SuppliersService', () => {
       name: '  Поставщик  ',
       taxId: '  ',
       email: 'SUPPLIER@EXAMPLE.BY',
+      bankName: '  Банк развития  ',
+      bankAccount: ' BY00 BANK 0000 ',
+      bankBic: ' BANKBY2X ',
     });
 
     expect(prisma.supplier.create).toHaveBeenCalledWith(
@@ -46,7 +49,31 @@ describe('SuppliersService', () => {
           taxId: null,
           registrationCountry: 'RB',
           email: 'supplier@example.by',
+          bankName: 'Банк развития',
+          bankAccount: 'BY00 BANK 0000',
+          bankBic: 'BANKBY2X',
         }),
+      }),
+    );
+  });
+
+  it('updates supplier bank details and allows clearing them', async () => {
+    prisma.supplier.findFirst.mockResolvedValue({ id: 'supplier-id' });
+    prisma.supplier.update.mockResolvedValue({ id: 'supplier-id' });
+
+    await service.update('supplier-id', {
+      bankName: '  ',
+      bankAccount: ' BY00 1234 ',
+      bankBic: ' BIC123 ',
+    });
+
+    expect(prisma.supplier.update).toHaveBeenCalledWith(
+      expect.objectContaining({
+        data: {
+          bankName: null,
+          bankAccount: 'BY00 1234',
+          bankBic: 'BIC123',
+        },
       }),
     );
   });

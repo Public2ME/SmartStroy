@@ -18,6 +18,9 @@ const buyerSelect = {
   contactPerson: true,
   email: true,
   phone: true,
+  bankName: true,
+  bankAccount: true,
+  bankBic: true,
   createdAt: true,
   updatedAt: true,
 } as const;
@@ -50,6 +53,9 @@ export class BuyersService {
           contactPerson: nullableText(input.contactPerson),
           email: nullableText(input.email)?.toLowerCase() ?? null,
           phone: nullableText(input.phone),
+          bankName: nullableText(input.bankName),
+          bankAccount: nullableText(input.bankAccount),
+          bankBic: nullableText(input.bankBic),
         },
         select: buyerSelect,
       });
@@ -88,6 +94,15 @@ export class BuyersService {
           ...(input.phone === undefined
             ? {}
             : { phone: nullableText(input.phone) }),
+          ...(input.bankName === undefined
+            ? {}
+            : { bankName: nullableText(input.bankName) }),
+          ...(input.bankAccount === undefined
+            ? {}
+            : { bankAccount: nullableText(input.bankAccount) }),
+          ...(input.bankBic === undefined
+            ? {}
+            : { bankBic: nullableText(input.bankBic) }),
         },
         select: buyerSelect,
       });

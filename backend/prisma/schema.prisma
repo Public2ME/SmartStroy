@@ -22,6 +22,9 @@ model Supplier {
   contactPerson       String?
   email               String?
   phone               String?
+  bankName            String?
+  bankAccount         String?
+  bankBic             String?
   createdAt           DateTime       @default(now())
   updatedAt           DateTime       @updatedAt
   deletedAt           DateTime?
@@ -42,6 +45,9 @@ model Buyer {
   contactPerson       String?
   email               String?
   phone               String?
+  bankName            String?
+  bankAccount         String?
+  bankBic             String?
   createdAt           DateTime        @default(now())
   updatedAt           DateTime        @updatedAt
   deletedAt           DateTime?
@@ -150,26 +156,29 @@ model StockIssue {
 }
 
 model StockShipment {
-  id                  String                        @id @default(uuid())
-  shipmentDate        DateTime                      @db.Date
-  counterpartyType    StockShipmentCounterpartyType
-  counterpartyName    String                        @db.VarChar(200)
-  counterpartyUnp     String                        @default("") @db.VarChar(32)
-  counterpartyAddress String                        @default("") @db.VarChar(500)
-  counterpartyPhone   String                        @default("") @db.VarChar(50)
-  buyerId             String?
-  warehouseId         String
-  warehouseNumber     String                        @db.VarChar(100)
-  storekeeperName     String                        @db.VarChar(200)
-  vehicleNumber       String                        @default("") @db.VarChar(50)
-  driverName          String                        @default("") @db.VarChar(200)
-  currency            String                        @default("BYN") @db.VarChar(3)
-  totalAmount         Decimal                       @db.Decimal(14, 2)
-  createdAt           DateTime                      @default(now())
-  buyer               Buyer?                        @relation(fields: [buyerId], references: [id], onDelete: SetNull)
-  warehouse           StockWarehouse                @relation(fields: [warehouseId], references: [id], onDelete: Restrict)
-  lines               StockShipmentLine[]
-  documents           StockShipmentDocument[]
+  id                        String                        @id @default(uuid())
+  shipmentNumber            Int                           @unique @default(autoincrement())
+  shipmentDate              DateTime                      @db.Date
+  counterpartyType          StockShipmentCounterpartyType
+  counterpartyName          String                        @db.VarChar(200)
+  counterpartyUnp           String                        @default("") @db.VarChar(32)
+  counterpartyAddress       String                        @default("") @db.VarChar(500)
+  counterpartyPhone         String                        @default("") @db.VarChar(50)
+  counterpartyContactPerson String                        @default("") @db.VarChar(200)
+  buyerId                   String?
+  warehouseId               String
+  warehouseNumber           String                        @db.VarChar(100)
+  storekeeperName           String                        @db.VarChar(200)
+  vehicleNumber             String                        @default("") @db.VarChar(50)
+  driverName                String                        @default("") @db.VarChar(200)
+  currency                  String                        @default("BYN") @db.VarChar(3)
+  paymentMethod             StockShipmentPaymentMethod    @default(CASHLESS)
+  totalAmount               Decimal                       @db.Decimal(14, 2)
+  createdAt                 DateTime                      @default(now())
+  buyer                     Buyer?                        @relation(fields: [buyerId], references: [id], onDelete: SetNull)
+  warehouse                 StockWarehouse                @relation(fields: [warehouseId], references: [id], onDelete: Restrict)
+  lines                     StockShipmentLine[]
+  documents                 StockShipmentDocument[]
 
   @@index([shipmentDate])
   @@index([warehouseId, shipmentDate])
@@ -218,6 +227,12 @@ enum StockShipmentDocumentType {
   CMR
   ACT
   OTHER
+}
+
+enum StockShipmentPaymentMethod {
+  CASHLESS
+  CASH
+  ERIP
 }
 
 enum ProjectAccess {

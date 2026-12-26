@@ -84,6 +84,7 @@ class StockShipmentItemOption {
 
 class StockShipmentLineRecord {
   const StockShipmentLineRecord({
+    required this.itemId,
     required this.itemName,
     required this.unit,
     required this.quantity,
@@ -93,6 +94,7 @@ class StockShipmentLineRecord {
 
   factory StockShipmentLineRecord.fromJson(StockJson json) =>
       StockShipmentLineRecord(
+        itemId: json['itemId']?.toString() ?? '',
         itemName: json['itemName']?.toString() ?? '',
         unit: json['unit']?.toString() ?? '',
         quantity: json['quantity']?.toString() ?? '0',
@@ -100,6 +102,7 @@ class StockShipmentLineRecord {
         lineTotal: json['lineTotal']?.toString() ?? '0',
       );
 
+  final String itemId;
   final String itemName;
   final String unit;
   final String quantity;
@@ -129,10 +132,14 @@ class StockShipmentDocumentRecord {
 class StockShipmentRecord {
   const StockShipmentRecord({
     required this.id,
+    required this.shipmentNumber,
     required this.shipmentDate,
+    required this.buyerId,
+    required this.warehouseId,
     required this.counterpartyType,
     required this.counterpartyName,
     required this.counterpartyUnp,
+    required this.counterpartyContactPerson,
     required this.counterpartyAddress,
     required this.counterpartyPhone,
     required this.warehouseNumber,
@@ -140,6 +147,7 @@ class StockShipmentRecord {
     required this.vehicleNumber,
     required this.driverName,
     required this.currency,
+    required this.paymentMethod,
     required this.totalAmount,
     required this.lines,
     required this.documents,
@@ -148,12 +156,21 @@ class StockShipmentRecord {
   factory StockShipmentRecord.fromJson(StockJson json) {
     final lines = (json['lines'] as List?) ?? const [];
     final documents = (json['documents'] as List?) ?? const [];
+    final shipmentDate = json['shipmentDate']?.toString() ?? '';
     return StockShipmentRecord(
       id: json['id']?.toString() ?? '',
-      shipmentDate: json['shipmentDate']?.toString().substring(0, 10) ?? '',
+      shipmentNumber:
+          int.tryParse(json['shipmentNumber']?.toString() ?? '') ?? 0,
+      shipmentDate: shipmentDate.length > 10
+          ? shipmentDate.substring(0, 10)
+          : shipmentDate,
+      buyerId: json['buyerId']?.toString() ?? '',
+      warehouseId: json['warehouseId']?.toString() ?? '',
       counterpartyType: json['counterpartyType']?.toString() ?? '',
       counterpartyName: json['counterpartyName']?.toString() ?? '',
       counterpartyUnp: json['counterpartyUnp']?.toString() ?? '',
+      counterpartyContactPerson:
+          json['counterpartyContactPerson']?.toString() ?? '',
       counterpartyAddress: json['counterpartyAddress']?.toString() ?? '',
       counterpartyPhone: json['counterpartyPhone']?.toString() ?? '',
       warehouseNumber: json['warehouseNumber']?.toString() ?? '',
@@ -161,6 +178,7 @@ class StockShipmentRecord {
       vehicleNumber: json['vehicleNumber']?.toString() ?? '',
       driverName: json['driverName']?.toString() ?? '',
       currency: json['currency']?.toString() ?? 'BYN',
+      paymentMethod: json['paymentMethod']?.toString() ?? 'CASHLESS',
       totalAmount: json['totalAmount']?.toString() ?? '0',
       lines: [
         for (final line in lines.whereType<Map<String, dynamic>>())
@@ -174,10 +192,14 @@ class StockShipmentRecord {
   }
 
   final String id;
+  final int shipmentNumber;
   final String shipmentDate;
+  final String buyerId;
+  final String warehouseId;
   final String counterpartyType;
   final String counterpartyName;
   final String counterpartyUnp;
+  final String counterpartyContactPerson;
   final String counterpartyAddress;
   final String counterpartyPhone;
   final String warehouseNumber;
@@ -185,6 +207,7 @@ class StockShipmentRecord {
   final String vehicleNumber;
   final String driverName;
   final String currency;
+  final String paymentMethod;
   final String totalAmount;
   final List<StockShipmentLineRecord> lines;
   final List<StockShipmentDocumentRecord> documents;

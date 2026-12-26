@@ -18,6 +18,7 @@ import {
 import {
   StockShipmentCounterpartyType,
   StockShipmentDocumentType,
+  StockShipmentPaymentMethod,
 } from '../../generated/prisma/client.js';
 
 export class CreateStockShipmentLineDto {
@@ -63,6 +64,10 @@ export class CreateStockShipmentDto {
 
   @IsUUID()
   warehouseId!: string;
+
+  @IsOptional()
+  @IsEnum(StockShipmentPaymentMethod)
+  paymentMethod?: StockShipmentPaymentMethod;
 
   @IsOptional()
   @IsString()

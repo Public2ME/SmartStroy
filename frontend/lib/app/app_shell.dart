@@ -26,6 +26,7 @@ class AppShell extends StatefulWidget {
 
 class _AppShellState extends State<AppShell> {
   int _selectedIndex = 0;
+  int _pageRevision = 0;
 
   bool get _isExternalAccount => widget.currentUser.roles.any(
     (role) => role.code == 'SUPPLIER' || role.code == 'BUYER',
@@ -117,6 +118,22 @@ class _AppShellState extends State<AppShell> {
         key: const ValueKey('stock-inventory'),
         authService: widget.authService,
         canWrite: widget.currentUser.permissions.contains('stock:write'),
+        canManageItems:
+            widget.currentUser.permissions.contains('stock:write') ||
+            widget.currentUser.permissions.contains('stock:item:manage'),
+        canPriceShipments: widget.currentUser.permissions.contains(
+          'stock:shipment:price',
+        ),
+        canManageShipments: widget.currentUser.permissions.contains(
+          'stock:shipment:manage',
+        ),
+        canOperate:
+            widget.currentUser.permissions.contains('stock:operate') ||
+            widget.currentUser.permissions.contains('stock:write'),
+        canManageWarehouses: widget.currentUser.permissions.contains(
+          'warehouse:manage',
+        ),
+        currentUserId: widget.currentUser.id,
         canReadBuyers: widget.currentUser.permissions.contains('buyer:read'),
         canWriteBuyers: widget.currentUser.permissions.contains('buyer:write'),
       ),
@@ -126,6 +143,22 @@ class _AppShellState extends State<AppShell> {
         key: const ValueKey('stock-shipments'),
         authService: widget.authService,
         canWrite: widget.currentUser.permissions.contains('stock:write'),
+        canManageItems:
+            widget.currentUser.permissions.contains('stock:write') ||
+            widget.currentUser.permissions.contains('stock:item:manage'),
+        canPriceShipments: widget.currentUser.permissions.contains(
+          'stock:shipment:price',
+        ),
+        canManageShipments: widget.currentUser.permissions.contains(
+          'stock:shipment:manage',
+        ),
+        canOperate:
+            widget.currentUser.permissions.contains('stock:operate') ||
+            widget.currentUser.permissions.contains('stock:write'),
+        canManageWarehouses: widget.currentUser.permissions.contains(
+          'warehouse:manage',
+        ),
+        currentUserId: widget.currentUser.id,
         canReadBuyers: widget.currentUser.permissions.contains('buyer:read'),
         canWriteBuyers: widget.currentUser.permissions.contains('buyer:write'),
         showShipmentsOnly: true,
@@ -143,7 +176,10 @@ class _AppShellState extends State<AppShell> {
   }
 
   void _selectPage(int index) {
-    setState(() => _selectedIndex = index);
+    setState(() {
+      _selectedIndex = index;
+      _pageRevision++;
+    });
   }
 
   Future<void> _logout() async {
@@ -161,7 +197,10 @@ class _AppShellState extends State<AppShell> {
     return LayoutBuilder(
       builder: (context, constraints) {
         final isWideLayout = constraints.maxWidth >= 760;
-        final content = _pages[_selectedIndex];
+        final content = KeyedSubtree(
+          key: ValueKey(_pageRevision),
+          child: _pages[_selectedIndex],
+        );
 
         return Scaffold(
           appBar: AppBar(

@@ -1,4 +1,5 @@
 import 'package:smartstroy_frontend/features/auth/auth_service.dart';
+import 'package:smartstroy_frontend/features/buyers/buyer_model.dart';
 import 'package:smartstroy_frontend/features/stock/stock_models.dart';
 
 class StockService {
@@ -77,6 +78,22 @@ class StockService {
     return _parseList(response, StockWarehouseRecord.fromJson);
   }
 
+  Future<List<StockWarehouseRecord>> listWarehouseOptions() async {
+    final response = await _authService.apiRequest(
+      'GET',
+      '/stock/warehouse-options',
+    );
+    return _parseList(response, StockWarehouseRecord.fromJson);
+  }
+
+  Future<List<StockStorekeeperOption>> listStorekeepers() async {
+    final response = await _authService.apiRequest(
+      'GET',
+      '/stock/storekeepers',
+    );
+    return _parseList(response, StockStorekeeperOption.fromJson);
+  }
+
   Future<void> createWarehouse(Map<String, Object?> data) async {
     await _authService.apiRequest('POST', '/stock/warehouses', body: data);
   }
@@ -117,6 +134,14 @@ class StockService {
     return _parseList(response, StockShipmentItemOption.fromJson);
   }
 
+  Future<List<BuyerRecord>> listShipmentBuyers() async {
+    final response = await _authService.apiRequest(
+      'GET',
+      '/stock/shipment-buyers',
+    );
+    return _parseList(response, BuyerRecord.fromJson);
+  }
+
   Future<List<StockShipmentRecord>> listShipments() async {
     final response = await _authService.apiRequest('GET', '/stock/shipments');
     return _parseList(response, StockShipmentRecord.fromJson);
@@ -131,6 +156,29 @@ class StockService {
       'PATCH',
       '/stock/shipments/${Uri.encodeComponent(id)}',
       body: data,
+    );
+  }
+
+  Future<void> priceShipment(
+    String id,
+    List<Map<String, Object?>> lines,
+  ) async {
+    await _authService.apiRequest(
+      'PATCH',
+      '/stock/shipments/${Uri.encodeComponent(id)}/pricing',
+      body: {'lines': lines},
+    );
+  }
+
+  Future<void> confirmShipment(
+    String id, {
+    required String action,
+    required List<Map<String, Object?>> lines,
+  }) async {
+    await _authService.apiRequest(
+      'PATCH',
+      '/stock/shipments/${Uri.encodeComponent(id)}/confirmation',
+      body: {'action': action, 'lines': lines},
     );
   }
 

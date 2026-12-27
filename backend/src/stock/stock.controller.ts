@@ -7,18 +7,24 @@ import {
   ParseUUIDPipe,
   Patch,
   Post,
+  Req,
   UploadedFile,
   UseGuards,
   UseInterceptors,
 } from '@nestjs/common';
 import { FileInterceptor } from '@nestjs/platform-express';
 import { JwtAuthGuard } from '../auth/jwt-auth.guard.js';
+import type { AuthenticatedRequest } from '../auth/auth.types.js';
 import { CreateStockCategoryDto } from './dto/create-stock-category.dto.js';
 import { CreateStockItemDto } from './dto/create-stock-item.dto.js';
 import { CreateStockIssueDto } from './dto/create-stock-issue.dto.js';
-import { CreateStockShipmentDto } from './dto/create-stock-shipment.dto.js';
+import {
+  ConfirmStockShipmentDto,
+  CreateStockShipmentDto,
+} from './dto/create-stock-shipment.dto.js';
 import { CreateStockReceiptDto } from './dto/create-stock-receipt.dto.js';
 import { CreateStockWarehouseDto } from './dto/create-stock-warehouse.dto.js';
+import { UpdateStockShipmentPricingDto } from './dto/create-stock-shipment.dto.js';
 import { UpdateStockCategoryDto } from './dto/update-stock-category.dto.js';
 import { UpdateStockItemDto } from './dto/update-stock-item.dto.js';
 import { UpdateStockWarehouseDto } from './dto/update-stock-warehouse.dto.js';
@@ -72,32 +78,40 @@ export class StockController {
   }
 
   @Get('categories/:id/items')
-  listItems(@Param('id', ParseUUIDPipe) id: string) {
-    return this.stock.listItems(id);
+  listItems(
+    @Param('id', ParseUUIDPipe) id: string,
+    @Req() request: AuthenticatedRequest,
+  ) {
+    return this.stock.listItems(id, request.user.id);
   }
 
   @Post('categories/:id/items')
-  @RequireStockPermission('stock:write')
+  @RequireStockPermission(['stock:write', 'stock:item:manage'])
   createItem(
     @Param('id', ParseUUIDPipe) id: string,
     @Body() body: CreateStockItemDto,
+    @Req() request: AuthenticatedRequest,
   ) {
-    return this.stock.createItem(id, body);
+    return this.stock.createItem(id, body, request.user.id);
   }
 
   @Patch('items/:id')
-  @RequireStockPermission('stock:write')
+  @RequireStockPermission(['stock:write', 'stock:item:manage'])
   updateItem(
     @Param('id', ParseUUIDPipe) id: string,
     @Body() body: UpdateStockItemDto,
+    @Req() request: AuthenticatedRequest,
   ) {
-    return this.stock.updateItem(id, body);
+    return this.stock.updateItem(id, body, request.user.id);
   }
 
   @Delete('items/:id')
-  @RequireStockPermission('stock:write')
-  removeItem(@Param('id', ParseUUIDPipe) id: string) {
-    return this.stock.removeItem(id);
+  @RequireStockPermission(['stock:write', 'stock:item:manage'])
+  removeItem(
+    @Param('id', ParseUUIDPipe) id: string,
+    @Req() request: AuthenticatedRequest,
+  ) {
+    return this.stock.removeItem(id, request.user.id);
   }
 
   @Get('suppliers')
@@ -106,18 +120,29 @@ export class StockController {
   }
 
   @Get('warehouses')
+  @RequireStockPermission('warehouse:manage')
   listWarehouses() {
     return this.stock.listWarehouses();
   }
 
+  @Get('warehouse-options')
+  listWarehouseOptions() {
+    return this.stock.listWarehouseOptions();
+  }
+
+  @Get('storekeepers')
+  listStorekeepers() {
+    return this.stock.listStorekeepers();
+  }
+
   @Post('warehouses')
-  @RequireStockPermission('stock:write')
+  @RequireStockPermission('warehouse:manage')
   createWarehouse(@Body() body: CreateStockWarehouseDto) {
     return this.stock.createWarehouse(body);
   }
 
   @Patch('warehouses/:id')
-  @RequireStockPermission('stock:write')
+  @RequireStockPermission('warehouse:manage')
   updateWarehouse(
     @Param('id', ParseUUIDPipe) id: string,
     @Body() body: UpdateStockWarehouseDto,
@@ -126,21 +151,27 @@ export class StockController {
   }
 
   @Delete('warehouses/:id')
-  @RequireStockPermission('stock:write')
+  @RequireStockPermission('warehouse:manage')
   removeWarehouse(@Param('id', ParseUUIDPipe) id: string) {
     return this.stock.removeWarehouse(id);
   }
 
   @Post('receipts')
-  @RequireStockPermission('stock:write')
-  receive(@Body() body: CreateStockReceiptDto) {
-    return this.stock.receive(body);
+  @RequireStockPermission('stock:operate')
+  receive(
+    @Body() body: CreateStockReceiptDto,
+    @Req() request: AuthenticatedRequest,
+  ) {
+    return this.stock.receive(body, request.user.id);
   }
 
   @Post('issues')
-  @RequireStockPermission('stock:write')
-  issue(@Body() body: CreateStockIssueDto) {
-    return this.stock.issue(body);
+  @RequireStockPermission('stock:operate')
+  issue(
+    @Body() body: CreateStockIssueDto,
+    @Req() request: AuthenticatedRequest,
+  ) {
+    return this.stock.issue(body, request.user.id);
   }
 
   @Get('shipment-items')
@@ -148,29 +179,61 @@ export class StockController {
     return this.stock.listShipmentItems();
   }
 
+  @Get('shipment-buyers')
+  @RequireStockPermission('stock:operate')
+  listShipmentBuyers() {
+    return this.stock.listShipmentBuyers();
+  }
+
   @Get('shipments')
-  listShipments() {
-    return this.stock.listShipments();
+  listShipments(@Req() request: AuthenticatedRequest) {
+    return this.stock.listShipments(request.user.id);
   }
 
   @Post('shipments')
-  @RequireStockPermission('stock:write')
-  createShipment(@Body() body: CreateStockShipmentDto) {
-    return this.stock.createShipment(body);
+  @RequireStockPermission(['stock:operate', 'stock:shipment:manage'])
+  createShipment(
+    @Body() body: CreateStockShipmentDto,
+    @Req() request: AuthenticatedRequest,
+  ) {
+    return this.stock.createShipment(body, request.user.id);
+  }
+
+  @Patch('shipments/:id/confirmation')
+  @RequireStockPermission('stock:operate')
+  confirmShipment(
+    @Param('id', ParseUUIDPipe) id: string,
+    @Body() body: ConfirmStockShipmentDto,
+    @Req() request: AuthenticatedRequest,
+  ) {
+    return this.stock.confirmShipment(id, body, request.user.id);
+  }
+
+  @Patch('shipments/:id/pricing')
+  @RequireStockPermission('stock:shipment:price')
+  updateShipmentPricing(
+    @Param('id', ParseUUIDPipe) id: string,
+    @Body() body: UpdateStockShipmentPricingDto,
+  ) {
+    return this.stock.priceShipment(id, body);
   }
 
   @Patch('shipments/:id')
-  @RequireStockPermission('stock:write')
+  @RequireStockPermission(['stock:operate', 'stock:shipment:manage'])
   updateShipment(
     @Param('id', ParseUUIDPipe) id: string,
     @Body() body: CreateStockShipmentDto,
+    @Req() request: AuthenticatedRequest,
   ) {
-    return this.stock.updateShipment(id, body);
+    return this.stock.updateShipment(id, body, request.user.id);
   }
 
   @Delete('shipments/:id')
-  @RequireStockPermission('stock:write')
-  removeShipment(@Param('id', ParseUUIDPipe) id: string) {
-    return this.stock.removeShipment(id);
+  @RequireStockPermission(['stock:operate', 'stock:shipment:manage'])
+  removeShipment(
+    @Param('id', ParseUUIDPipe) id: string,
+    @Req() request: AuthenticatedRequest,
+  ) {
+    return this.stock.removeShipment(id, request.user.id);
   }
 }

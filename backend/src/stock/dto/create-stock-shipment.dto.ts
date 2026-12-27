@@ -2,6 +2,7 @@ import { Type } from 'class-transformer';
 import {
   ArrayMaxSize,
   ArrayMinSize,
+  IsBoolean,
   IsArray,
   IsDateString,
   IsEnum,
@@ -31,11 +32,12 @@ export class CreateStockShipmentLineDto {
   @Max(1_000_000_000)
   quantity!: number;
 
+  @IsOptional()
   @Type(() => Number)
   @IsNumber({ maxDecimalPlaces: 4 })
   @Min(0)
   @Max(1_000_000_000)
-  unitPrice!: number;
+  unitPrice?: number;
 }
 
 export class CreateStockShipmentDocumentDto {
@@ -92,4 +94,55 @@ export class CreateStockShipmentDto {
   @ValidateNested({ each: true })
   @Type(() => CreateStockShipmentDocumentDto)
   documents?: CreateStockShipmentDocumentDto[];
+}
+
+export class UpdateStockShipmentPricingLineDto {
+  @IsUUID()
+  id!: string;
+
+  @Type(() => Number)
+  @IsNumber({ maxDecimalPlaces: 4 })
+  @Min(0)
+  @Max(1_000_000_000)
+  unitPrice!: number;
+}
+
+export class UpdateStockShipmentPricingDto {
+  @IsArray()
+  @ArrayMinSize(1)
+  @ArrayMaxSize(100)
+  @ValidateNested({ each: true })
+  @Type(() => UpdateStockShipmentPricingLineDto)
+  lines!: UpdateStockShipmentPricingLineDto[];
+}
+
+export enum StockShipmentConfirmationAction {
+  SHIP = 'SHIP',
+  REQUEST_CORRECTION = 'REQUEST_CORRECTION',
+}
+
+export class ConfirmStockShipmentLineDto {
+  @IsUUID()
+  id!: string;
+
+  @Type(() => Number)
+  @IsNumber({ maxDecimalPlaces: 3 })
+  @Min(0)
+  @Max(1_000_000_000)
+  actualQuantity!: number;
+
+  @IsBoolean()
+  checked!: boolean;
+}
+
+export class ConfirmStockShipmentDto {
+  @IsEnum(StockShipmentConfirmationAction)
+  action!: StockShipmentConfirmationAction;
+
+  @IsArray()
+  @ArrayMinSize(1)
+  @ArrayMaxSize(100)
+  @ValidateNested({ each: true })
+  @Type(() => ConfirmStockShipmentLineDto)
+  lines!: ConfirmStockShipmentLineDto[];
 }

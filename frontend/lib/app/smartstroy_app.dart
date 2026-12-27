@@ -1,4 +1,5 @@
 import 'package:material_ui/material_ui.dart';
+import 'package:flutter/services.dart';
 import 'package:smartstroy_frontend/app/app_shell.dart';
 import 'package:smartstroy_frontend/app/app_theme.dart';
 import 'package:smartstroy_frontend/features/auth/auth_models.dart';
@@ -53,7 +54,9 @@ class _SmartStroyAppState extends State<SmartStroyApp> {
 
   Future<void> _login(String email, String password) async {
     final user = await _authService.login(email, password);
-    if (mounted) setState(() => _user = user);
+    if (!mounted) return;
+    TextInput.finishAutofillContext(shouldSave: true);
+    setState(() => _user = user);
   }
 
   Future<void> _register(RegistrationDetails details) =>

@@ -11,6 +11,8 @@ export const assignableRoleCodes = [
   'PROCUREMENT',
   'APPROVER',
   'ACCOUNTANT',
+  'STOREKEEPER',
+  'DRIVER',
   'SUPPLIER',
   'BUYER',
 ] as const;

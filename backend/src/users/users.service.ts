@@ -160,6 +160,15 @@ export class UsersService {
             previousRoleCode,
             roleCode,
           );
+          if (
+            previousRoleCode === 'STOREKEEPER' &&
+            roleCode !== 'STOREKEEPER'
+          ) {
+            await transaction.stockWarehouse.updateMany({
+              where: { storekeeperUserId: userId },
+              data: { storekeeperUserId: null },
+            });
+          }
         }
         await this.syncDirectoryProfile(transaction, user, roleCode);
         return this.toManagedUser(user);

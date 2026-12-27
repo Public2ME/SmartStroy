@@ -79,4 +79,31 @@ void main() {
     expect(shipment.documents.single.number, 'ТН-41');
     expect(shipment.documents.single.documentDate, '2026-12-22T00:00:00.000Z');
   });
+
+  test('reads an unpriced shipment without inventing prices or totals', () {
+    final shipment = StockShipmentRecord.fromJson({
+      'id': 'shipment-2',
+      'totalAmount': null,
+      'status': 'CORRECTION_REQUESTED',
+      'lines': [
+        {
+          'id': 'line-1',
+          'itemName': 'Арматура',
+          'quantity': '2.000',
+          'unitPrice': null,
+          'lineTotal': null,
+          'checkedQuantity': '1.500',
+          'isChecked': true,
+        },
+      ],
+    });
+
+    expect(shipment.totalAmount, isNull);
+    expect(shipment.lines.single.id, 'line-1');
+    expect(shipment.lines.single.unitPrice, isNull);
+    expect(shipment.lines.single.lineTotal, isNull);
+    expect(shipment.status, 'CORRECTION_REQUESTED');
+    expect(shipment.lines.single.checkedQuantity, '1.500');
+    expect(shipment.lines.single.isChecked, isTrue);
+  });
 }

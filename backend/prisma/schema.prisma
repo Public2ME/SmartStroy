@@ -70,20 +70,23 @@ model StockCategory {
 }
 
 model StockWarehouse {
-  id              String          @id @default(uuid())
-  number          String          @unique
-  address         String
-  storekeeperName String
-  phone           String
-  createdAt       DateTime        @default(now())
-  updatedAt       DateTime        @updatedAt
-  deletedAt       DateTime?
-  receipts        StockReceipt[]
-  issues          StockIssue[]
-  shipments       StockShipment[]
-  balances        StockBalance[]
+  id                String          @id @default(uuid())
+  number            String          @unique
+  address           String
+  storekeeperUserId String?
+  storekeeperName   String
+  phone             String
+  createdAt         DateTime        @default(now())
+  updatedAt         DateTime        @updatedAt
+  deletedAt         DateTime?
+  storekeeper       User?           @relation(fields: [storekeeperUserId], references: [id], onDelete: SetNull)
+  receipts          StockReceipt[]
+  issues            StockIssue[]
+  shipments         StockShipment[]
+  balances          StockBalance[]
 
   @@index([deletedAt, number])
+  @@index([storekeeperUserId])
 }
 
 model StockItem {
@@ -173,7 +176,8 @@ model StockShipment {
   driverName                String                        @default("") @db.VarChar(200)
   currency                  String                        @default("BYN") @db.VarChar(3)
   paymentMethod             StockShipmentPaymentMethod    @default(CASHLESS)
-  totalAmount               Decimal                       @db.Decimal(14, 2)
+  totalAmount               Decimal?                      @db.Decimal(14, 2)
+  status                    StockShipmentStatus           @default(WAITING_STOREKEEPER)
   createdAt                 DateTime                      @default(now())
   buyer                     Buyer?                        @relation(fields: [buyerId], references: [id], onDelete: SetNull)
   warehouse                 StockWarehouse                @relation(fields: [warehouseId], references: [id], onDelete: Restrict)
@@ -187,18 +191,20 @@ model StockShipment {
 }
 
 model StockShipmentLine {
-  id             String        @id @default(uuid())
-  shipmentId     String
-  itemId         String
-  itemName       String        @db.VarChar(200)
-  unit           String        @db.VarChar(20)
-  attributes     Json          @default("{}")
-  attributeUnits Json          @default("{}")
-  quantity       Decimal       @db.Decimal(14, 3)
-  unitPrice      Decimal       @db.Decimal(14, 4)
-  lineTotal      Decimal       @db.Decimal(14, 2)
-  shipment       StockShipment @relation(fields: [shipmentId], references: [id], onDelete: Cascade)
-  item           StockItem     @relation(fields: [itemId], references: [id], onDelete: Restrict)
+  id              String        @id @default(uuid())
+  shipmentId      String
+  itemId          String
+  itemName        String        @db.VarChar(200)
+  unit            String        @db.VarChar(20)
+  attributes      Json          @default("{}")
+  attributeUnits  Json          @default("{}")
+  quantity        Decimal       @db.Decimal(14, 3)
+  unitPrice       Decimal?      @db.Decimal(14, 4)
+  lineTotal       Decimal?      @db.Decimal(14, 2)
+  checkedQuantity Decimal?      @db.Decimal(14, 3)
+  isChecked       Boolean       @default(false)
+  shipment        StockShipment @relation(fields: [shipmentId], references: [id], onDelete: Cascade)
+  item            StockItem     @relation(fields: [itemId], references: [id], onDelete: Restrict)
 
   @@index([shipmentId])
   @@index([itemId])
@@ -235,6 +241,12 @@ enum StockShipmentPaymentMethod {
   ERIP
 }
 
+enum StockShipmentStatus {
+  WAITING_STOREKEEPER
+  SHIPPED
+  CORRECTION_REQUESTED
+}
+
 enum ProjectAccess {
   VIEWER
   EDITOR
@@ -262,11 +274,12 @@ model User {
   updatedAt           DateTime         @updatedAt
   deletedAt           DateTime?
 
-  roles           UserRole[]
-  projects        ProjectMember[]
-  refreshTokens   RefreshToken[]
-  supplierProfile Supplier?       @relation("SupplierAccount")
-  buyerProfile    Buyer?          @relation("BuyerAccount")
+  roles                 UserRole[]
+  projects              ProjectMember[]
+  refreshTokens         RefreshToken[]
+  supplierProfile       Supplier?        @relation("SupplierAccount")
+  buyerProfile          Buyer?           @relation("BuyerAccount")
+  storekeeperWarehouses StockWarehouse[]
 }
 
 model Role {

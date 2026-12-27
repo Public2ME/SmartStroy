@@ -10,6 +10,12 @@ class StockPage extends StatefulWidget {
   const StockPage({
     required this.authService,
     required this.canWrite,
+    this.canManageItems = false,
+    this.canPriceShipments = false,
+    this.canManageShipments = false,
+    this.canOperate = false,
+    this.canManageWarehouses = false,
+    this.currentUserId = '',
     this.canReadBuyers = false,
     this.canWriteBuyers = false,
     this.showShipmentsOnly = false,
@@ -18,6 +24,12 @@ class StockPage extends StatefulWidget {
 
   final AuthService authService;
   final bool canWrite;
+  final bool canManageItems;
+  final bool canPriceShipments;
+  final bool canManageShipments;
+  final bool canOperate;
+  final bool canManageWarehouses;
+  final String currentUserId;
   final bool canReadBuyers;
   final bool canWriteBuyers;
   final bool showShipmentsOnly;
@@ -84,7 +96,68 @@ class _StockPageState extends State<StockPage> {
   final Set<String> _expandedShipmentIds = {};
 
   bool get _canCreateShipment =>
-      widget.canWrite && (widget.canReadBuyers || widget.canWriteBuyers);
+      (widget.canOperate || widget.canManageShipments) &&
+      (widget.canReadBuyers || widget.canWriteBuyers || _isAssignedStorekeeper);
+
+  bool get _isAssignedStorekeeper => widget.canOperate && !widget.canWrite;
+
+  List<StockWarehouseRecord> _operationWarehouses(
+    List<StockWarehouseRecord> warehouses,
+  ) => _isAssignedStorekeeper
+      ? warehouses
+            .where(
+              (warehouse) =>
+                  warehouse.storekeeperUserId == widget.currentUserId,
+            )
+            .toList()
+      : warehouses;
+
+  bool _canOperateShipment(StockShipmentRecord shipment) =>
+      widget.canManageShipments ||
+      widget.canWrite ||
+      (shipment.status != 'SHIPPED' &&
+          widget.canOperate &&
+          shipment.warehouseStorekeeperUserId == widget.currentUserId);
+
+  bool _canEditShipment(StockShipmentRecord shipment) =>
+      shipment.status != 'SHIPPED' &&
+      (widget.canManageShipments ||
+          (widget.canWrite && widget.canOperate) ||
+          (widget.canOperate && !_isAssignedStorekeeper));
+
+  bool _canPriceShipment(StockShipmentRecord shipment) =>
+      widget.canPriceShipments && shipment.totalAmount == null;
+
+  bool _canSeeShipmentPrices(StockShipmentRecord shipment) =>
+      !_isAssignedStorekeeper || shipment.paymentMethod == 'CASH';
+
+  bool _canCheckShipment(StockShipmentRecord shipment) =>
+      widget.canOperate &&
+      shipment.warehouseStorekeeperUserId == widget.currentUserId &&
+      shipment.status == 'WAITING_STOREKEEPER';
+
+  String _shipmentStatusLabel(String status) => switch (status) {
+    'WAITING_STOREKEEPER' => 'Ожидает кладовщика',
+    'CORRECTION_REQUESTED' => 'Запрошена корректировка',
+    'SHIPPED' => 'Отгружено',
+    _ => 'Статус не указан',
+  };
+
+  Color _shipmentStatusColor(String status) => switch (status) {
+    'WAITING_STOREKEEPER' => const Color(0xFFD97706),
+    'CORRECTION_REQUESTED' => const Color(0xFFDC2626),
+    'SHIPPED' => const Color(0xFF16A34A),
+    _ => const Color(0xFF64748B),
+  };
+
+  String _shipmentAmountText(StockShipmentRecord shipment) {
+    if (!_canSeeShipmentPrices(shipment)) return '—';
+    if (shipment.totalAmount == null) return 'Не оценено';
+    return '${_money(shipment.totalAmount)} ${shipment.currency}';
+  }
+
+  bool _canManageItem(StockItemRecord item) =>
+      widget.canWrite || (widget.canManageItems && item.canManage);
 
   @override
   void initState() {
@@ -229,7 +302,9 @@ class _StockPageState extends State<StockPage> {
             onPressed: _load,
             icon: const Icon(Icons.refresh),
           ),
-          if (!_showWarehouses && _selectedCategory == null)
+          if (widget.canManageWarehouses &&
+              !_showWarehouses &&
+              _selectedCategory == null)
             IconButton(
               tooltip: 'Склады',
               color: Colors.white,
@@ -239,7 +314,7 @@ class _StockPageState extends State<StockPage> {
               },
               icon: const Icon(Icons.warehouse_outlined),
             ),
-          if (widget.canWrite && _showWarehouses)
+          if (widget.canManageWarehouses && _showWarehouses)
             IconButton(
               tooltip: 'Добавить склад',
               color: AppColors.amber500,
@@ -253,20 +328,20 @@ class _StockPageState extends State<StockPage> {
               onPressed: () => _editCategory(),
               icon: const Icon(Icons.add),
             ),
-          if (widget.canWrite && _selectedCategory != null) ...[
+          if (widget.canWrite && _selectedCategory != null)
             IconButton(
               tooltip: 'Редактировать категорию',
               color: Colors.white,
               onPressed: () => _editCategory(_selectedCategory),
               icon: const Icon(Icons.edit_outlined),
             ),
+          if (widget.canOperate && _selectedCategory != null)
             IconButton(
               tooltip: 'Оформить приемку',
               color: AppColors.amber500,
               onPressed: _createReceipt,
               icon: const Icon(Icons.add_shopping_cart),
             ),
-          ],
         ],
       ),
     ),
@@ -452,13 +527,13 @@ class _StockPageState extends State<StockPage> {
                 'Позиций: ${_items.length}',
                 style: const TextStyle(fontWeight: FontWeight.w600),
               ),
-              if (widget.canWrite)
+              if (widget.canManageItems || widget.canWrite)
                 FilledButton.icon(
                   onPressed: () => _editStockItem(),
                   icon: const Icon(Icons.inventory_2_outlined),
                   label: const Text('Добавить позицию'),
                 ),
-              if (widget.canWrite)
+              if (widget.canOperate)
                 FilledButton.icon(
                   onPressed: _createReceipt,
                   icon: const Icon(Icons.add_shopping_cart),
@@ -500,7 +575,7 @@ class _StockPageState extends State<StockPage> {
                       ?.copyWith(fontWeight: FontWeight.w700),
                 ),
               ),
-              if (widget.canWrite) _stockItemActions(item),
+              if (_canManageItem(item)) _stockItemActions(item),
             ],
           ),
           const SizedBox(height: 8),
@@ -578,7 +653,8 @@ class _StockPageState extends State<StockPage> {
             DataColumn(label: Text('Остаток')),
             DataColumn(label: Text('Последний поставщик')),
             DataColumn(label: Text('Остатки по складам')),
-            if (widget.canWrite) DataColumn(label: Text('Действия')),
+            if (widget.canManageItems || widget.canWrite)
+              DataColumn(label: Text('Действия')),
           ],
           rows: [
             for (final item in _items)
@@ -590,7 +666,12 @@ class _StockPageState extends State<StockPage> {
                   DataCell(Text(item.quantity)),
                   DataCell(Text(item.latestSupplier)),
                   DataCell(Text(item.warehouseQuantities)),
-                  if (widget.canWrite) DataCell(_stockItemActions(item)),
+                  if (widget.canManageItems || widget.canWrite)
+                    DataCell(
+                      _canManageItem(item)
+                          ? _stockItemActions(item)
+                          : const SizedBox.shrink(),
+                    ),
                 ],
               ),
           ],
@@ -621,8 +702,10 @@ class _StockPageState extends State<StockPage> {
 
   bool _canDeleteStockItem(StockItemRecord item) =>
       item.receiptCount == 0 &&
+      item.issueCount == 0 &&
       item.shipmentCount == 0 &&
-      (double.tryParse(item.quantity) ?? 0) <= 0;
+      (double.tryParse(item.quantity) ?? 0) <= 0 &&
+      (_isAssignedStorekeeper ? item.canManage : item.balanceCount == 0);
 
   Widget _responsiveFormFields(List<Widget> fields, {int desktopColumns = 2}) =>
       LayoutBuilder(
@@ -719,7 +802,7 @@ class _StockPageState extends State<StockPage> {
             const Icon(Icons.local_shipping_outlined, size: 44),
             const SizedBox(height: 10),
             const Text('Отгрузок пока нет'),
-            if (widget.canWrite) ...[
+            if (_canCreateShipment) ...[
               const SizedBox(height: 12),
               FilledButton.icon(
                 onPressed: _createShipment,
@@ -749,7 +832,7 @@ class _StockPageState extends State<StockPage> {
 
     return Column(
       children: [
-        if (widget.canWrite)
+        if (_canCreateShipment)
           Padding(
             padding: const EdgeInsets.fromLTRB(20, 12, 20, 4),
             child: Align(
@@ -814,7 +897,8 @@ class _StockPageState extends State<StockPage> {
     };
     final total = shipments.fold<double>(
       0,
-      (sum, shipment) => sum + (double.tryParse(shipment.totalAmount) ?? 0),
+      (sum, shipment) =>
+          sum + (double.tryParse(shipment.totalAmount ?? '') ?? 0),
     );
     return Container(
       margin: const EdgeInsets.only(bottom: 6, top: 4),
@@ -846,7 +930,11 @@ class _StockPageState extends State<StockPage> {
             ),
           ),
           Text(
-            '${shipments.length} отгр. · ${_money(total.toString())} BYN',
+            _isAssignedStorekeeper
+                ? '${shipments.length} отгр.'
+                : shipments.any((shipment) => shipment.totalAmount == null)
+                ? '${shipments.length} отгр. · Есть неоцененные'
+                : '${shipments.length} отгр. · ${_money(total.toString())} BYN',
             style: TextStyle(
               color: Colors.blue.shade900,
               fontSize: 12,
@@ -890,7 +978,7 @@ class _StockPageState extends State<StockPage> {
             Expanded(flex: 2, child: Text('СУММА', style: headingStyle)),
             Expanded(flex: 2, child: Text('ОПЛАТА', style: headingStyle)),
             Expanded(flex: 3, child: Text('ПОЗИЦИИ', style: headingStyle)),
-            SizedBox(width: 96),
+            SizedBox(width: 132),
           ],
         ),
       );
@@ -978,6 +1066,11 @@ class _StockPageState extends State<StockPage> {
                   color: Color(0xFF475569),
                   fontWeight: FontWeight.w600,
                 ),
+              ),
+              IconButton(
+                tooltip: 'Обновить отгрузки',
+                onPressed: _load,
+                icon: const Icon(Icons.refresh),
               ),
               const SizedBox(width: 4),
               IconButton(
@@ -1232,20 +1325,40 @@ class _StockPageState extends State<StockPage> {
         mainAxisAlignment: MainAxisAlignment.end,
         mainAxisSize: MainAxisSize.min,
         children: [
-          if (widget.canWrite) ...[
+          if (_canEditShipment(shipment))
             IconButton(
               tooltip: 'Изменить отгрузку',
               visualDensity: VisualDensity.compact,
               onPressed: () => _createShipment(shipment),
               icon: const Icon(Icons.edit_outlined, color: Color(0xFF1D4ED8)),
             ),
+          if (_canOperateShipment(shipment))
             IconButton(
               tooltip: 'Удалить отгрузку',
               visualDensity: VisualDensity.compact,
               onPressed: () => _deleteShipment(shipment),
               icon: const Icon(Icons.delete_outline, color: Color(0xFFB91C1C)),
             ),
-          ],
+          if (_canCheckShipment(shipment))
+            IconButton(
+              tooltip: 'Сверить позиции',
+              visualDensity: VisualDensity.compact,
+              onPressed: () => _checkShipment(shipment),
+              icon: const Icon(
+                Icons.checklist_outlined,
+                color: Color(0xFFB45309),
+              ),
+            ),
+          if (_canPriceShipment(shipment))
+            IconButton(
+              tooltip: 'Указать цены',
+              visualDensity: VisualDensity.compact,
+              onPressed: () => _priceShipment(shipment),
+              icon: const Icon(
+                Icons.price_change_outlined,
+                color: Color(0xFF15803D),
+              ),
+            ),
         ],
       ),
     );
@@ -1253,10 +1366,13 @@ class _StockPageState extends State<StockPage> {
     return Card(
       margin: const EdgeInsets.only(bottom: 5),
       clipBehavior: Clip.antiAlias,
+      color: _shipmentStatusColor(shipment.status).withAlpha(30),
       shape: RoundedRectangleBorder(
         borderRadius: BorderRadius.circular(10),
         side: BorderSide(
-          color: isExpanded ? const Color(0xFF60A5FA) : const Color(0xFFCBD5E1),
+          color: isExpanded
+              ? const Color(0xFF60A5FA)
+              : _shipmentStatusColor(shipment.status).withAlpha(110),
         ),
       ),
       child: InkWell(
@@ -1292,8 +1408,9 @@ class _StockPageState extends State<StockPage> {
               );
               final numberCell = cell(
                 '№ ${shipment.shipmentNumber.toString().padLeft(6, '0')}',
-                _shipmentDate(shipment.shipmentDate),
-                color: const Color(0xFF1D4ED8),
+                '${_shipmentDate(shipment.shipmentDate)} · '
+                    '${_shipmentStatusLabel(shipment.status)}',
+                color: _shipmentStatusColor(shipment.status),
               );
               final recipientCell = cell(
                 'ПОЛУЧАТЕЛЬ',
@@ -1306,7 +1423,7 @@ class _StockPageState extends State<StockPage> {
               );
               final totalCell = cell(
                 'СУММА',
-                '${_money(shipment.totalAmount)} ${shipment.currency}',
+                _shipmentAmountText(shipment),
                 color: const Color(0xFF15803D),
               );
               final paymentCell = cell('ОПЛАТА', payment);
@@ -1329,7 +1446,7 @@ class _StockPageState extends State<StockPage> {
                     Expanded(flex: 2, child: totalCell),
                     Expanded(flex: 2, child: paymentCell),
                     Expanded(flex: 3, child: linesCell),
-                    SizedBox(width: 96, child: actions),
+                    SizedBox(width: 132, child: actions),
                   ],
                 );
               }
@@ -1380,6 +1497,13 @@ class _StockPageState extends State<StockPage> {
           Icons.calendar_month_outlined,
           shipment.shipmentDate,
           color: Colors.blue.shade800,
+          emphasize: true,
+        ),
+        const SizedBox(height: 7),
+        _shipmentInfoChip(
+          Icons.sync_alt_outlined,
+          _shipmentStatusLabel(shipment.status),
+          color: _shipmentStatusColor(shipment.status),
           emphasize: true,
         ),
         const SizedBox(height: 7),
@@ -1509,14 +1633,18 @@ class _StockPageState extends State<StockPage> {
                 ),
                 const SizedBox(width: 8),
                 Text('${line.quantity} ${line.unit}'),
-                const SizedBox(width: 12),
-                Text(
-                  '${_money(line.lineTotal)} ${shipment.currency}',
-                  style: const TextStyle(
-                    color: Color(0xFF92400E),
-                    fontWeight: FontWeight.w700,
+                if (_canSeeShipmentPrices(shipment)) ...[
+                  const SizedBox(width: 12),
+                  Text(
+                    line.lineTotal == null
+                        ? 'Не оценено'
+                        : '${_money(line.lineTotal)} ${shipment.currency}',
+                    style: const TextStyle(
+                      color: Color(0xFF92400E),
+                      fontWeight: FontWeight.w700,
+                    ),
                   ),
-                ),
+                ],
               ],
             ),
           ),
@@ -1537,13 +1665,44 @@ class _StockPageState extends State<StockPage> {
               Icons.scale_outlined,
               _shipmentRecordQuantitySummary(shipment.lines),
             ),
-            _shipmentSummaryChip(
-              Icons.payments_outlined,
-              '${_money(shipment.totalAmount)} ${shipment.currency}',
-              emphasized: true,
-            ),
+            if (_canSeeShipmentPrices(shipment))
+              _shipmentSummaryChip(
+                Icons.payments_outlined,
+                _shipmentAmountText(shipment),
+                emphasized: true,
+              ),
           ],
         ),
+        if (shipment.status == 'CORRECTION_REQUESTED') ...[
+          const SizedBox(height: 8),
+          Container(
+            width: double.infinity,
+            padding: const EdgeInsets.all(10),
+            decoration: BoxDecoration(
+              color: const Color(0xFFFEF2F2),
+              borderRadius: BorderRadius.circular(8),
+              border: Border.all(color: const Color(0xFFFECACA)),
+            ),
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                const Text(
+                  'Запрос кладовщика на корректировку',
+                  style: TextStyle(
+                    color: Color(0xFFB91C1C),
+                    fontWeight: FontWeight.w800,
+                  ),
+                ),
+                for (final line in shipment.lines)
+                  Text(
+                    '${line.itemName}: план ${line.quantity} ${line.unit}, '
+                    'фактически ${line.checkedQuantity ?? '—'} ${line.unit}',
+                    style: const TextStyle(color: Color(0xFF7F1D1D)),
+                  ),
+              ],
+            ),
+          ),
+        ],
         Container(
           width: double.infinity,
           margin: const EdgeInsets.only(top: 8),
@@ -1609,7 +1768,13 @@ class _StockPageState extends State<StockPage> {
         : Column(
             crossAxisAlignment: CrossAxisAlignment.stretch,
             children: [
-              if (widget.canWrite) ...[
+              if (_canSeeShipmentPrices(shipment))
+                _shipmentSummaryChip(
+                  Icons.payments_outlined,
+                  _shipmentAmountText(shipment),
+                  emphasized: true,
+                ),
+              if (_canEditShipment(shipment))
                 FilledButton.icon(
                   style: FilledButton.styleFrom(
                     backgroundColor: Colors.blue.shade700,
@@ -1617,9 +1782,23 @@ class _StockPageState extends State<StockPage> {
                   ),
                   onPressed: () => _createShipment(shipment),
                   icon: const Icon(Icons.edit_outlined),
-                  label: const Text('Изменить'),
+                  label: Text(
+                    shipment.status == 'CORRECTION_REQUESTED'
+                        ? 'Скорректировать'
+                        : 'Изменить',
+                  ),
                 ),
-                const SizedBox(height: 6),
+              if (_canCheckShipment(shipment))
+                FilledButton.icon(
+                  style: FilledButton.styleFrom(
+                    backgroundColor: Colors.amber.shade800,
+                    foregroundColor: Colors.white,
+                  ),
+                  onPressed: () => _checkShipment(shipment),
+                  icon: const Icon(Icons.checklist_outlined),
+                  label: const Text('Сверить позиции'),
+                ),
+              if (_canOperateShipment(shipment))
                 FilledButton.icon(
                   style: FilledButton.styleFrom(
                     backgroundColor: Colors.red.shade700,
@@ -1629,7 +1808,18 @@ class _StockPageState extends State<StockPage> {
                   icon: const Icon(Icons.delete_outline),
                   label: const Text('Удалить'),
                 ),
-              ] else
+              if (_canPriceShipment(shipment))
+                FilledButton.icon(
+                  style: FilledButton.styleFrom(
+                    backgroundColor: Colors.green.shade700,
+                    foregroundColor: Colors.white,
+                  ),
+                  onPressed: () => _priceShipment(shipment),
+                  icon: const Icon(Icons.price_change_outlined),
+                  label: const Text('Указать цены'),
+                ),
+              if (!_canOperateShipment(shipment) &&
+                  !_canPriceShipment(shipment))
                 const Text(
                   'Только просмотр',
                   textAlign: TextAlign.center,
@@ -1641,9 +1831,12 @@ class _StockPageState extends State<StockPage> {
     return Card(
       margin: const EdgeInsets.only(bottom: 12),
       clipBehavior: Clip.antiAlias,
+      color: _shipmentStatusColor(shipment.status).withAlpha(30),
       shape: RoundedRectangleBorder(
         borderRadius: BorderRadius.circular(14),
-        side: const BorderSide(color: Color(0xFFCBD5E1)),
+        side: BorderSide(
+          color: _shipmentStatusColor(shipment.status).withAlpha(110),
+        ),
       ),
       child: Padding(
         padding: const EdgeInsets.all(10),
@@ -1858,10 +2051,12 @@ class _StockPageState extends State<StockPage> {
     List<StockShipmentItemOption> items;
     var buyers = <BuyerRecord>[];
     try {
-      warehouses = await _service.listWarehouses();
+      warehouses = _operationWarehouses(await _service.listWarehouseOptions());
       items = await _service.listShipmentItems();
       if (widget.canReadBuyers) {
         buyers = await _buyersService.list();
+      } else if (_isAssignedStorekeeper) {
+        buyers = await _service.listShipmentBuyers();
       }
     } catch (error) {
       if (!mounted) return;
@@ -1905,7 +2100,9 @@ class _StockPageState extends State<StockPage> {
       items = editableItems;
     }
     if (!mounted) return;
-    if (!widget.canReadBuyers && !widget.canWriteBuyers) {
+    if (!widget.canReadBuyers &&
+        !widget.canWriteBuyers &&
+        !_isAssignedStorekeeper) {
       ScaffoldMessenger.of(context).showSnackBar(
         const SnackBar(
           content: Text(
@@ -1958,7 +2155,9 @@ class _StockPageState extends State<StockPage> {
         ? shipment!.warehouseId
         : warehouseWithStock.id;
     var counterpartyType = shipment?.counterpartyType ?? 'LEGAL_ENTITY';
-    var paymentMethod = shipment?.paymentMethod ?? 'CASHLESS';
+    var paymentMethod = _isAssignedStorekeeper
+        ? 'CASH'
+        : shipment?.paymentMethod ?? 'CASHLESS';
     var buyerCountry = 'RB';
     var shipmentDate =
         DateTime.tryParse(shipment?.shipmentDate ?? '') ?? DateTime.now();
@@ -2403,28 +2602,34 @@ class _StockPageState extends State<StockPage> {
                                       validator: _positiveQuantityValidator,
                                       onChanged: (_) => setDialogState(() {}),
                                     ),
-                                    TextFormField(
-                                      controller: lines[index].unitPrice,
-                                      keyboardType:
-                                          const TextInputType.numberWithOptions(
-                                            decimal: true,
-                                          ),
-                                      decoration: const InputDecoration(
-                                        labelText: 'Цена за единицу, BYN',
+                                    if (!_isAssignedStorekeeper)
+                                      TextFormField(
+                                        controller: lines[index].unitPrice,
+                                        keyboardType:
+                                            const TextInputType.numberWithOptions(
+                                              decimal: true,
+                                            ),
+                                        decoration: const InputDecoration(
+                                          labelText: 'Цена за единицу, BYN',
+                                        ),
+                                        validator: (value) =>
+                                            _shipmentPriceValidator(
+                                              value,
+                                              lines,
+                                            ),
+                                        onChanged: (_) => setDialogState(() {}),
                                       ),
-                                      validator: _nonNegativeMoneyValidator,
-                                      onChanged: (_) => setDialogState(() {}),
-                                    ),
-                                  ], desktopColumns: 2),
-                                  Align(
-                                    alignment: Alignment.centerRight,
-                                    child: Text(
-                                      'Сумма строки: ${_shipmentLineAmount(lines[index])} BYN',
-                                      style: const TextStyle(
-                                        fontWeight: FontWeight.w600,
+                                  ], desktopColumns: _isAssignedStorekeeper ? 1 : 2),
+                                  if (!_isAssignedStorekeeper)
+                                    Align(
+                                      alignment: Alignment.centerRight,
+                                      child: Text(
+                                        'Сумма строки: ${_shipmentLineAmount(lines[index])} BYN',
+                                        style: const TextStyle(
+                                          fontWeight: FontWeight.w600,
+                                        ),
                                       ),
                                     ),
-                                  ),
                                 ],
                               ),
                             ),
@@ -2454,14 +2659,23 @@ class _StockPageState extends State<StockPage> {
                                   ),
                                 ),
                               ),
-                              Text(
-                                '${_shipmentTotal(lines)} BYN',
-                                style: const TextStyle(
-                                  color: Color(0xFF166534),
-                                  fontSize: 18,
-                                  fontWeight: FontWeight.w800,
+                              if (_isAssignedStorekeeper)
+                                const Text(
+                                  'Стоимость укажет бухгалтер',
+                                  style: TextStyle(
+                                    color: Color(0xFF166534),
+                                    fontWeight: FontWeight.w700,
+                                  ),
+                                )
+                              else
+                                Text(
+                                  '${_shipmentTotal(lines)} BYN',
+                                  style: const TextStyle(
+                                    color: Color(0xFF166534),
+                                    fontSize: 18,
+                                    fontWeight: FontWeight.w800,
+                                  ),
                                 ),
-                              ),
                             ],
                           ),
                         ),
@@ -2477,10 +2691,12 @@ class _StockPageState extends State<StockPage> {
                             items: [
                               for (final entry
                                   in _shipmentPaymentMethods.entries)
-                                DropdownMenuItem(
-                                  value: entry.key,
-                                  child: Text(entry.value),
-                                ),
+                                if (!_isAssignedStorekeeper ||
+                                    entry.key == 'CASH')
+                                  DropdownMenuItem(
+                                    value: entry.key,
+                                    child: Text(entry.value),
+                                  ),
                             ],
                             onChanged: (value) {
                               if (value != null) {
@@ -2668,9 +2884,11 @@ class _StockPageState extends State<StockPage> {
                 'quantity': double.parse(
                   line.quantity.text.trim().replaceAll(',', '.'),
                 ),
-                'unitPrice': double.parse(
-                  line.unitPrice.text.trim().replaceAll(',', '.'),
-                ),
+                if (!_isAssignedStorekeeper &&
+                    line.unitPrice.text.trim().isNotEmpty)
+                  'unitPrice': double.parse(
+                    line.unitPrice.text.trim().replaceAll(',', '.'),
+                  ),
               },
           ],
           'documents': [
@@ -2732,8 +2950,255 @@ class _StockPageState extends State<StockPage> {
       '${date.month.toString().padLeft(2, '0')}-'
       '${date.day.toString().padLeft(2, '0')}';
 
-  String _money(String value) =>
-      (double.tryParse(value) ?? 0).toStringAsFixed(2);
+  String _money(String? value) =>
+      (double.tryParse(value ?? '') ?? 0).toStringAsFixed(2);
+
+  Future<void> _checkShipment(StockShipmentRecord shipment) async {
+    final quantities = shipment.lines
+        .map((line) => line.checkedQuantity ?? '')
+        .toList();
+    final checked = shipment.lines.map((line) => line.isChecked).toList();
+    final formKey = GlobalKey<FormState>();
+    var errorMessage = '';
+    var isSubmitting = false;
+    String? completedAction;
+
+    Future<void> submit(
+      BuildContext dialogContext,
+      StateSetter setDialogState,
+      String action,
+    ) async {
+      if (!formKey.currentState!.validate()) return;
+      setDialogState(() {
+        errorMessage = '';
+        isSubmitting = true;
+      });
+      try {
+        await _service.confirmShipment(
+          shipment.id,
+          action: action,
+          lines: [
+            for (var index = 0; index < shipment.lines.length; index++)
+              {
+                'id': shipment.lines[index].id,
+                'actualQuantity': double.parse(
+                  quantities[index].trim().replaceAll(',', '.'),
+                ),
+                'checked': checked[index],
+              },
+          ],
+        );
+        completedAction = action;
+        if (dialogContext.mounted) {
+          Navigator.pop(dialogContext, true);
+        }
+      } catch (error) {
+        if (!dialogContext.mounted) return;
+        setDialogState(() {
+          errorMessage = 'Не удалось сохранить сверку: $error';
+          isSubmitting = false;
+        });
+      }
+    }
+
+    final saved = await showDialog<bool>(
+      context: context,
+      builder: (dialogContext) => StatefulBuilder(
+        builder: (context, setDialogState) {
+          final allLinesChecked = checked.every((value) => value);
+          return AlertDialog(
+            title: const Text('Сверка позиций отгрузки'),
+            content: SizedBox(
+              width: 600,
+              child: Form(
+                key: formKey,
+                child: SingleChildScrollView(
+                  child: Column(
+                    mainAxisSize: MainAxisSize.min,
+                    children: [
+                      for (
+                        var index = 0;
+                        index < shipment.lines.length;
+                        index++
+                      ) ...[
+                        CheckboxListTile(
+                          contentPadding: EdgeInsets.zero,
+                          controlAffinity: ListTileControlAffinity.leading,
+                          value: checked[index],
+                          title: Text(shipment.lines[index].itemName),
+                          subtitle: Text(
+                            'По документам: ${shipment.lines[index].quantity} '
+                            '${shipment.lines[index].unit}',
+                          ),
+                          onChanged: isSubmitting
+                              ? null
+                              : (value) => setDialogState(
+                                  () => checked[index] = value ?? false,
+                                ),
+                        ),
+                        TextFormField(
+                          initialValue: quantities[index],
+                          keyboardType: const TextInputType.numberWithOptions(
+                            decimal: true,
+                          ),
+                          decoration: InputDecoration(
+                            labelText:
+                                'Фактическое количество, ${shipment.lines[index].unit}',
+                          ),
+                          validator: _nonNegativeQuantityValidator,
+                          onChanged: (value) => quantities[index] = value,
+                        ),
+                        const SizedBox(height: 14),
+                      ],
+                      if (errorMessage.isNotEmpty)
+                        Align(
+                          alignment: Alignment.centerLeft,
+                          child: Text(
+                            errorMessage,
+                            style: TextStyle(color: Colors.red.shade700),
+                          ),
+                        ),
+                    ],
+                  ),
+                ),
+              ),
+            ),
+            actions: [
+              TextButton(
+                onPressed: isSubmitting
+                    ? null
+                    : () => Navigator.pop(dialogContext, false),
+                child: const Text('Отмена'),
+              ),
+              OutlinedButton(
+                onPressed: !allLinesChecked || isSubmitting
+                    ? null
+                    : () => submit(
+                        dialogContext,
+                        setDialogState,
+                        'REQUEST_CORRECTION',
+                      ),
+                child: const Text('Корректировка'),
+              ),
+              FilledButton(
+                onPressed: !allLinesChecked || isSubmitting
+                    ? null
+                    : () => submit(dialogContext, setDialogState, 'SHIP'),
+                child: const Text('Отгружено'),
+              ),
+            ],
+          );
+        },
+      ),
+    );
+    if (saved != true) return;
+    await _load();
+    if (!mounted) return;
+    ScaffoldMessenger.of(context).showSnackBar(
+      SnackBar(
+        content: Text(
+          completedAction == 'REQUEST_CORRECTION'
+              ? 'Запрос корректировки отправлен бухгалтеру'
+              : 'Отгрузка подтверждена',
+        ),
+      ),
+    );
+  }
+
+  Future<void> _priceShipment(StockShipmentRecord shipment) async {
+    if (shipment.lines.any((line) => line.id.isEmpty)) {
+      ScaffoldMessenger.of(context).showSnackBar(
+        const SnackBar(
+          content: Text('Не удалось загрузить позиции для оценки отгрузки.'),
+        ),
+      );
+      return;
+    }
+
+    final enteredPrices = List<String>.filled(shipment.lines.length, '');
+    final formKey = GlobalKey<FormState>();
+    try {
+      final prices = await showDialog<List<Map<String, Object?>>>(
+        context: context,
+        builder: (dialogContext) => AlertDialog(
+          title: const Text('Оценка отгрузки'),
+          content: SizedBox(
+            width: 520,
+            child: Form(
+              key: formKey,
+              child: SingleChildScrollView(
+                child: Column(
+                  mainAxisSize: MainAxisSize.min,
+                  children: [
+                    for (
+                      var index = 0;
+                      index < shipment.lines.length;
+                      index++
+                    ) ...[
+                      Align(
+                        alignment: Alignment.centerLeft,
+                        child: Text(
+                          '${shipment.lines[index].itemName} · '
+                          '${shipment.lines[index].quantity} '
+                          '${shipment.lines[index].unit}',
+                          style: const TextStyle(fontWeight: FontWeight.w600),
+                        ),
+                      ),
+                      TextFormField(
+                        initialValue: enteredPrices[index],
+                        onChanged: (value) => enteredPrices[index] = value,
+                        keyboardType: const TextInputType.numberWithOptions(
+                          decimal: true,
+                        ),
+                        decoration: const InputDecoration(
+                          labelText: 'Цена за единицу, BYN',
+                        ),
+                        validator: _nonNegativeMoneyValidator,
+                      ),
+                      const SizedBox(height: 12),
+                    ],
+                  ],
+                ),
+              ),
+            ),
+          ),
+          actions: [
+            TextButton(
+              onPressed: () => Navigator.pop(dialogContext),
+              child: const Text('Отмена'),
+            ),
+            FilledButton(
+              onPressed: () {
+                if (!formKey.currentState!.validate()) return;
+                Navigator.pop(dialogContext, [
+                  for (var index = 0; index < shipment.lines.length; index++)
+                    {
+                      'id': shipment.lines[index].id,
+                      'unitPrice': double.parse(
+                        enteredPrices[index].trim().replaceAll(',', '.'),
+                      ),
+                    },
+                ]);
+              },
+              child: const Text('Сохранить цены'),
+            ),
+          ],
+        ),
+      );
+      if (prices == null) return;
+      await _service.priceShipment(shipment.id, prices);
+      await _load();
+      if (!mounted) return;
+      ScaffoldMessenger.of(
+        context,
+      ).showSnackBar(const SnackBar(content: Text('Цены отгрузки сохранены')));
+    } catch (error) {
+      if (!mounted) return;
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(content: Text('Не удалось оценить отгрузку: $error')),
+      );
+    }
+  }
 
   String _shipmentLineAmount(_ShipmentLineInput line) {
     final quantity = double.tryParse(
@@ -2792,6 +3257,17 @@ class _StockPageState extends State<StockPage> {
     return null;
   }
 
+  String? _shipmentPriceValidator(
+    String? value,
+    List<_ShipmentLineInput> lines,
+  ) {
+    if (widget.canManageShipments &&
+        lines.every((line) => line.unitPrice.text.trim().isEmpty)) {
+      return null;
+    }
+    return _nonNegativeMoneyValidator(value);
+  }
+
   Widget _warehouseDirectory() {
     if (_warehouses.isEmpty) {
       return const Center(child: Text('Склады пока не добавлены'));
@@ -2822,7 +3298,7 @@ class _StockPageState extends State<StockPage> {
                       DataCell(Text(warehouse.storekeeperName)),
                       DataCell(Text(warehouse.phone)),
                       DataCell(
-                        widget.canWrite
+                        widget.canManageWarehouses
                             ? Row(
                                 mainAxisSize: MainAxisSize.min,
                                 children: [
@@ -2930,12 +3406,30 @@ class _StockPageState extends State<StockPage> {
   }
 
   Future<void> _editWarehouse([StockWarehouseRecord? warehouse]) async {
+    late final List<StockStorekeeperOption> storekeepers;
+    try {
+      storekeepers = await _service.listStorekeepers();
+    } catch (error) {
+      if (!mounted) return;
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(content: Text('Не удалось загрузить кладовщиков: $error')),
+      );
+      return;
+    }
+    if (!mounted) return;
+
     final formKey = GlobalKey<FormState>();
     final number = TextEditingController(text: warehouse?.number ?? '');
     final address = TextEditingController(text: warehouse?.address ?? '');
-    final storekeeper = TextEditingController(
-      text: warehouse?.storekeeperName ?? '',
-    );
+    const legacyStorekeeperId = '__legacy_storekeeper__';
+    final currentStorekeeperName = warehouse?.storekeeperName ?? '';
+    final currentStorekeeperId = storekeepers
+        .where((storekeeper) => storekeeper.id == warehouse?.storekeeperUserId)
+        .firstOrNull
+        ?.id;
+    String? selectedStorekeeperId =
+        currentStorekeeperId ??
+        (currentStorekeeperName.isEmpty ? null : legacyStorekeeperId);
     final phone = TextEditingController(text: warehouse?.phone ?? '');
     final saved = await showDialog<bool>(
       context: context,
@@ -2964,14 +3458,45 @@ class _StockPageState extends State<StockPage> {
                     decoration: const InputDecoration(labelText: 'Адрес'),
                     validator: _requiredValidator,
                   ),
-                  TextFormField(
-                    controller: storekeeper,
-                    decoration: const InputDecoration(
-                      labelText: 'Кладовщик ФИО',
+                  DropdownButtonFormField<String>(
+                    initialValue: selectedStorekeeperId,
+                    decoration: InputDecoration(
+                      labelText: 'Кладовщик',
+                      helperText: storekeepers.isEmpty && warehouse == null
+                          ? 'Нет активных пользователей с ролью «Кладовщик».'
+                          : null,
                     ),
-                    validator: _requiredValidator,
+                    items: [
+                      for (final storekeeper in storekeepers)
+                        DropdownMenuItem(
+                          value: storekeeper.id,
+                          child: Text(storekeeper.fullName),
+                        ),
+                      if (selectedStorekeeperId == legacyStorekeeperId)
+                        DropdownMenuItem(
+                          value: legacyStorekeeperId,
+                          child: Text('$currentStorekeeperName (текущий)'),
+                        ),
+                    ],
+                    onChanged:
+                        storekeepers.isEmpty && selectedStorekeeperId == null
+                        ? null
+                        : (value) {
+                            selectedStorekeeperId = value;
+                            if (value != null && value != legacyStorekeeperId) {
+                              phone.text = storekeepers
+                                  .firstWhere(
+                                    (storekeeper) => storekeeper.id == value,
+                                  )
+                                  .phone;
+                            }
+                          },
+                    validator: (value) => value == null
+                        ? 'Выберите пользователя с ролью «Кладовщик».'
+                        : null,
                   ),
                   TextFormField(
+                    key: const ValueKey('warehouse-phone'),
                     controller: phone,
                     decoration: const InputDecoration(labelText: 'Телефон'),
                     validator: _requiredValidator,
@@ -3002,7 +3527,16 @@ class _StockPageState extends State<StockPage> {
         final data = <String, Object?>{
           'number': number.text.trim(),
           'address': address.text.trim(),
-          'storekeeperName': storekeeper.text.trim(),
+          'storekeeperUserId': selectedStorekeeperId == legacyStorekeeperId
+              ? warehouse?.storekeeperUserId
+              : selectedStorekeeperId,
+          'storekeeperName': selectedStorekeeperId == legacyStorekeeperId
+              ? currentStorekeeperName
+              : storekeepers
+                    .firstWhere(
+                      (storekeeper) => storekeeper.id == selectedStorekeeperId,
+                    )
+                    .fullName,
           'phone': phone.text.trim(),
         };
         if (warehouse == null) {
@@ -3014,7 +3548,6 @@ class _StockPageState extends State<StockPage> {
     }
     number.dispose();
     address.dispose();
-    storekeeper.dispose();
     phone.dispose();
   }
 
@@ -3132,6 +3665,61 @@ class _StockPageState extends State<StockPage> {
     ];
   }
 
+  String? _parameterValueHint(String categoryName, String parameterName) {
+    final category = categoryName
+        .trim()
+        .replaceAll(RegExp(r'\s+'), ' ')
+        .toLowerCase();
+    return switch (parameterName) {
+      'Марка' => switch (category) {
+        'арматура' => 'Например: A500C, A240',
+        'рельсы' => 'Например: Р50',
+        _ => 'Например: Ст3сп, 09Г2С, 20',
+      },
+      'Стандарт' => switch (category) {
+        'арматура' => 'Например: ГОСТ 5781-82',
+        'рельсы' => 'Например: ТУ 14-2Р-338-2004',
+        'металлопрокат' => 'Например: ГОСТ 19903-2015',
+        'спецтрубы' ||
+        'трубы малого диаметра' ||
+        'труба электросварная' ||
+        'труба б/у' ||
+        'вус, ппу и пи' => 'Например: ГОСТ 10704-91',
+        _ => 'Например: ГОСТ 10704-91, ОСТ 36-26-77 или номер ТУ',
+      },
+      'Диаметр' => 'Например: 57',
+      'Диаметр и стенка' => 'Например: 57×3,5',
+      'Диаметр условный' => 'Например: 50',
+      'Толщина стенки' => 'Например: 3,5',
+      'Толщина изоляции' => 'Например: 40',
+      'Толщина' => 'Например: 10',
+      'Длина' => 'Например: 12',
+      'Размер' => 'Например: 60×40×3',
+      'Профиль' => switch (category) {
+        'рельсы' => 'Например: Р50',
+        'шпунт' => 'Например: AU 14',
+        _ => 'Например: 20Б1',
+      },
+      'Сечение' => 'Например: 40×4',
+      'Типоразмер' => switch (category) {
+        'балка' => 'Например: 20Б1',
+        'арматура' => 'Например: А500С Ø12',
+        _ => 'Например: 40Б1',
+      },
+      'Ширина' => 'Например: 1500',
+      'Давление' => 'Например: 1,6',
+      'Угол' => 'Например: 90',
+      'Тип изоляции' => 'Например: ВУС, ППУ или ПИ',
+      'Тип детали' => 'Например: отвод 90°',
+      'Класс арматуры' => 'Например: A500C',
+      'Тип трубы' => 'Например: электросварная',
+      'Состояние' => 'Например: б/у, рабочее состояние',
+      'Тип материала' => 'Например: сталь',
+      'Тип опоры' => 'Например: скользящая',
+      _ => null,
+    };
+  }
+
   List<_StockParameterPreset> _requiredCategoryParameters(String categoryName) {
     final normalizedCategory = categoryName
         .trim()
@@ -3171,7 +3759,9 @@ class _StockPageState extends State<StockPage> {
     var initialWarehouses = <StockWarehouseRecord>[];
     if (item == null) {
       try {
-        initialWarehouses = await _service.listWarehouses();
+        initialWarehouses = _operationWarehouses(
+          await _service.listWarehouseOptions(),
+        );
       } catch (error) {
         if (!mounted) return;
         ScaffoldMessenger.of(context).showSnackBar(
@@ -3416,7 +4006,7 @@ class _StockPageState extends State<StockPage> {
             quantity.text.trim().replaceAll(',', '.'),
           );
           data['quantity'] = initialQuantity;
-          if (initialQuantity > 0) {
+          if (initialQuantity > 0 || _isAssignedStorekeeper) {
             data['initialWarehouseId'] = initialWarehouseId;
           }
           await _service.createItem(category.id, data);
@@ -3440,8 +4030,9 @@ class _StockPageState extends State<StockPage> {
   Widget _parameterEditor(
     List<_AttributeInput> parameters,
     void Function(VoidCallback) setDialogState,
-    String categoryName,
-  ) => Column(
+    String categoryName, {
+    bool showHints = false,
+  }) => Column(
     children: [
       Row(
         children: [
@@ -3500,7 +4091,15 @@ class _StockPageState extends State<StockPage> {
             );
             final valueField = TextField(
               controller: parameters[index].value,
-              decoration: const InputDecoration(labelText: 'Значение'),
+              decoration: InputDecoration(
+                labelText: 'Значение',
+                hintText: showHints
+                    ? _parameterValueHint(
+                        categoryName,
+                        parameters[index].name.text,
+                      )
+                    : null,
+              ),
             );
             final unitField = TextField(
               controller: parameters[index].unit,
@@ -3603,11 +4202,13 @@ class _StockPageState extends State<StockPage> {
     try {
       final values = await Future.wait([
         _service.listSuppliers(),
-        _service.listWarehouses(),
+        _service.listWarehouseOptions(),
         _service.listCategories(),
       ]);
       suppliers = values[0] as List<StockSupplierOption>;
-      warehouses = values[1] as List<StockWarehouseRecord>;
+      warehouses = _operationWarehouses(
+        values[1] as List<StockWarehouseRecord>,
+      );
       categories = values[2] as List<StockCategoryRecord>;
     } catch (error) {
       if (!mounted) return;
@@ -3660,360 +4261,429 @@ class _StockPageState extends State<StockPage> {
     var supplierId = suppliers.first.id;
     var warehouseId = warehouses.first.id;
     var deliveryDate = DateTime.now();
+    var isSaving = false;
+    String? submitError;
+    Future<dynamic>? dialogRouteCompleted;
     final saved = await showDialog<bool>(
+      barrierDismissible: false,
       context: context,
-      builder: (dialogContext) => StatefulBuilder(
-        builder: (context, setDialogState) => _stockFormDialog(
-          AlertDialog(
-            constraints: const BoxConstraints(maxWidth: 1100),
-            title: _dialogTitle(
-              'Приемка по накладной',
-              Icons.move_to_inbox_outlined,
-            ),
-            content: SizedBox(
-              width: 1100,
-              child: Form(
-                key: formKey,
-                child: SingleChildScrollView(
-                  child: Column(
-                    mainAxisSize: MainAxisSize.min,
-                    children: [
-                      Container(
-                        width: double.infinity,
-                        padding: const EdgeInsets.all(10),
-                        decoration: BoxDecoration(
-                          color: const Color(0xFFEFF6FF),
-                          borderRadius: BorderRadius.circular(8),
-                        ),
-                        child: const Text(
-                          'Выберите категорию для каждой позиции и укажите параметры по спецификации.',
-                          style: TextStyle(color: Color(0xFF1D4ED8)),
-                        ),
-                      ),
-                      _formSectionHeader(
-                        'Товарные позиции',
-                        Icons.inventory_2_outlined,
-                        accent: Colors.blue.shade700,
-                      ),
-                      Row(
+      builder: (dialogContext) {
+        dialogRouteCompleted = ModalRoute.of(dialogContext)?.completed;
+        return StatefulBuilder(
+          builder: (context, setDialogState) => PopScope(
+            canPop: !isSaving,
+            child: _stockFormDialog(
+              AlertDialog(
+                constraints: const BoxConstraints(maxWidth: 1100),
+                title: _dialogTitle(
+                  'Приемка по накладной',
+                  Icons.move_to_inbox_outlined,
+                ),
+                content: SizedBox(
+                  width: 1100,
+                  child: Form(
+                    key: formKey,
+                    child: SingleChildScrollView(
+                      child: Column(
+                        mainAxisSize: MainAxisSize.min,
                         children: [
-                          const Expanded(
-                            child: Text(
-                              'Позиции приемки',
-                              style: TextStyle(
-                                fontWeight: FontWeight.w700,
-                                color: AppColors.slate900,
-                              ),
+                          Container(
+                            width: double.infinity,
+                            padding: const EdgeInsets.all(10),
+                            decoration: BoxDecoration(
+                              color: const Color(0xFFEFF6FF),
+                              borderRadius: BorderRadius.circular(8),
+                            ),
+                            child: const Text(
+                              'Выберите категорию для каждой позиции и укажите параметры по спецификации.',
+                              style: TextStyle(color: Color(0xFF1D4ED8)),
                             ),
                           ),
-                          OutlinedButton.icon(
-                            onPressed: lines.length >= 100
-                                ? null
-                                : () => setDialogState(
-                                    () => lines.add(
-                                      _ReceiptLineInput(
-                                        categoryId: defaultCategoryId,
-                                        requiredParameters:
-                                            _requiredCategoryParameters(
-                                              categories
-                                                  .firstWhere(
-                                                    (category) =>
-                                                        category.id ==
-                                                        defaultCategoryId,
-                                                  )
-                                                  .name,
-                                            ),
-                                      ),
-                                    ),
-                                  ),
-                            icon: const Icon(Icons.add),
-                            label: const Text('Добавить позицию'),
-                          ),
-                        ],
-                      ),
-                      for (var index = 0; index < lines.length; index++)
-                        Card(
-                          color: const Color(0xFFF8FAFC),
-                          shape: RoundedRectangleBorder(
-                            borderRadius: BorderRadius.circular(10),
-                            side: const BorderSide(color: AppColors.slate200),
-                          ),
-                          child: Padding(
-                            padding: const EdgeInsets.all(12),
-                            child: Column(
-                              children: [
-                                Row(
-                                  children: [
-                                    Expanded(
-                                      child: Text(
-                                        'Позиция ${index + 1}',
-                                        style: const TextStyle(
-                                          fontWeight: FontWeight.w600,
-                                          color: AppColors.slate800,
-                                        ),
-                                      ),
-                                    ),
-                                    if (lines.length > 1)
-                                      IconButton(
-                                        tooltip: 'Удалить позицию',
-                                        onPressed: () => setDialogState(
-                                          () => lines.removeAt(index).dispose(),
-                                        ),
-                                        icon: const Icon(Icons.delete_outline),
-                                      ),
-                                  ],
+                          if (submitError != null)
+                            Container(
+                              width: double.infinity,
+                              margin: const EdgeInsets.only(top: 10),
+                              padding: const EdgeInsets.all(10),
+                              decoration: BoxDecoration(
+                                color: const Color(0xFFFEF2F2),
+                                borderRadius: BorderRadius.circular(8),
+                              ),
+                              child: Text(
+                                submitError!,
+                                style: const TextStyle(
+                                  color: Color(0xFFB91C1C),
                                 ),
-                                const SizedBox(height: 8),
-                                _responsiveFormFields([
-                                  DropdownButtonFormField<String>(
-                                    initialValue: lines[index].categoryId,
-                                    decoration: const InputDecoration(
-                                      labelText: 'Категория товара',
-                                    ),
-                                    items: [
-                                      for (final category in categories)
-                                        DropdownMenuItem(
-                                          value: category.id,
-                                          child: Text(category.name),
-                                        ),
-                                    ],
-                                    onChanged: (value) {
-                                      if (value != null) {
-                                        final category = categories.firstWhere(
-                                          (category) => category.id == value,
-                                        );
-                                        setDialogState(() {
-                                          for (final parameter
-                                              in lines[index].parameters) {
-                                            parameter.dispose();
-                                          }
-                                          lines[index].parameters
-                                            ..clear()
-                                            ..addAll([
-                                              for (final preset
-                                                  in _requiredCategoryParameters(
-                                                    category.name,
-                                                  ))
-                                                _AttributeInput(
-                                                  name: preset.name,
-                                                  unit: preset.unit,
+                              ),
+                            ),
+                          _formSectionHeader(
+                            'Товарные позиции',
+                            Icons.inventory_2_outlined,
+                            accent: Colors.blue.shade700,
+                          ),
+                          Row(
+                            children: [
+                              const Expanded(
+                                child: Text(
+                                  'Позиции приемки',
+                                  style: TextStyle(
+                                    fontWeight: FontWeight.w700,
+                                    color: AppColors.slate900,
+                                  ),
+                                ),
+                              ),
+                              OutlinedButton.icon(
+                                onPressed: lines.length >= 100
+                                    ? null
+                                    : () => setDialogState(
+                                        () => lines.add(
+                                          _ReceiptLineInput(
+                                            categoryId: defaultCategoryId,
+                                            requiredParameters:
+                                                _requiredCategoryParameters(
+                                                  categories
+                                                      .firstWhere(
+                                                        (category) =>
+                                                            category.id ==
+                                                            defaultCategoryId,
+                                                      )
+                                                      .name,
                                                 ),
-                                            ]);
-                                          lines[index].categoryId = value;
-                                        });
-                                      }
-                                    },
-                                  ),
-                                  TextFormField(
-                                    controller: lines[index].name,
-                                    decoration: const InputDecoration(
-                                      labelText: 'Наименование товара',
-                                    ),
-                                    validator: _requiredValidator,
-                                  ),
-                                ]),
-                                _responsiveFormFields([
-                                  TextFormField(
-                                    controller: lines[index].quantity,
-                                    keyboardType:
-                                        const TextInputType.numberWithOptions(
-                                          decimal: true,
-                                        ),
-                                    decoration: const InputDecoration(
-                                      labelText: 'Количество',
-                                    ),
-                                    validator: _positiveQuantityValidator,
-                                  ),
-                                  DropdownButtonFormField<String>(
-                                    initialValue: lines[index].unit,
-                                    decoration: const InputDecoration(
-                                      labelText: 'Единица измерения',
-                                    ),
-                                    items: [
-                                      for (final unit in _units.entries)
-                                        DropdownMenuItem(
-                                          value: unit.key,
-                                          child: Text(
-                                            '${unit.key} — ${unit.value}',
                                           ),
                                         ),
-                                    ],
-                                    onChanged: (value) {
-                                      if (value != null) {
-                                        setDialogState(
-                                          () => lines[index].unit = value,
-                                        );
-                                      }
-                                    },
-                                  ),
-                                ]),
-                                const SizedBox(height: 8),
-                                _parameterEditor(
-                                  lines[index].parameters,
-                                  setDialogState,
-                                  categories
-                                      .firstWhere(
-                                        (category) =>
-                                            category.id ==
-                                            lines[index].categoryId,
-                                      )
-                                      .name,
+                                      ),
+                                icon: const Icon(Icons.add),
+                                label: const Text('Добавить позицию'),
+                              ),
+                            ],
+                          ),
+                          for (var index = 0; index < lines.length; index++)
+                            Card(
+                              color: const Color(0xFFF8FAFC),
+                              shape: RoundedRectangleBorder(
+                                borderRadius: BorderRadius.circular(10),
+                                side: const BorderSide(
+                                  color: AppColors.slate200,
                                 ),
-                              ],
+                              ),
+                              child: Padding(
+                                padding: const EdgeInsets.all(12),
+                                child: Column(
+                                  children: [
+                                    Row(
+                                      children: [
+                                        Expanded(
+                                          child: Text(
+                                            'Позиция ${index + 1}',
+                                            style: const TextStyle(
+                                              fontWeight: FontWeight.w600,
+                                              color: AppColors.slate800,
+                                            ),
+                                          ),
+                                        ),
+                                        if (lines.length > 1)
+                                          IconButton(
+                                            tooltip: 'Удалить позицию',
+                                            onPressed: () => setDialogState(
+                                              () => lines
+                                                  .removeAt(index)
+                                                  .dispose(),
+                                            ),
+                                            icon: const Icon(
+                                              Icons.delete_outline,
+                                            ),
+                                          ),
+                                      ],
+                                    ),
+                                    const SizedBox(height: 8),
+                                    _responsiveFormFields([
+                                      DropdownButtonFormField<String>(
+                                        initialValue: lines[index].categoryId,
+                                        decoration: const InputDecoration(
+                                          labelText: 'Категория товара',
+                                        ),
+                                        items: [
+                                          for (final category in categories)
+                                            DropdownMenuItem(
+                                              value: category.id,
+                                              child: Text(category.name),
+                                            ),
+                                        ],
+                                        onChanged: (value) {
+                                          if (value != null) {
+                                            final category = categories
+                                                .firstWhere(
+                                                  (category) =>
+                                                      category.id == value,
+                                                );
+                                            setDialogState(() {
+                                              for (final parameter
+                                                  in lines[index].parameters) {
+                                                parameter.dispose();
+                                              }
+                                              lines[index].parameters
+                                                ..clear()
+                                                ..addAll([
+                                                  for (final preset
+                                                      in _requiredCategoryParameters(
+                                                        category.name,
+                                                      ))
+                                                    _AttributeInput(
+                                                      name: preset.name,
+                                                      unit: preset.unit,
+                                                    ),
+                                                ]);
+                                              lines[index].categoryId = value;
+                                            });
+                                          }
+                                        },
+                                      ),
+                                      TextFormField(
+                                        controller: lines[index].name,
+                                        decoration: const InputDecoration(
+                                          labelText: 'Наименование товара',
+                                        ),
+                                        validator: _requiredValidator,
+                                      ),
+                                    ]),
+                                    _responsiveFormFields([
+                                      TextFormField(
+                                        controller: lines[index].quantity,
+                                        keyboardType:
+                                            const TextInputType.numberWithOptions(
+                                              decimal: true,
+                                            ),
+                                        decoration: const InputDecoration(
+                                          labelText: 'Количество',
+                                        ),
+                                        validator: _positiveQuantityValidator,
+                                      ),
+                                      DropdownButtonFormField<String>(
+                                        initialValue: lines[index].unit,
+                                        decoration: const InputDecoration(
+                                          labelText: 'Единица измерения',
+                                        ),
+                                        items: [
+                                          for (final unit in _units.entries)
+                                            DropdownMenuItem(
+                                              value: unit.key,
+                                              child: Text(
+                                                '${unit.key} — ${unit.value}',
+                                              ),
+                                            ),
+                                        ],
+                                        onChanged: (value) {
+                                          if (value != null) {
+                                            setDialogState(
+                                              () => lines[index].unit = value,
+                                            );
+                                          }
+                                        },
+                                      ),
+                                    ]),
+                                    const SizedBox(height: 8),
+                                    _parameterEditor(
+                                      lines[index].parameters,
+                                      setDialogState,
+                                      categories
+                                          .firstWhere(
+                                            (category) =>
+                                                category.id ==
+                                                lines[index].categoryId,
+                                          )
+                                          .name,
+                                      showHints: true,
+                                    ),
+                                  ],
+                                ),
+                              ),
                             ),
+                          _formSectionHeader(
+                            'Данные приемки',
+                            Icons.local_shipping_outlined,
+                            accent: Colors.teal.shade700,
                           ),
-                        ),
-                      _formSectionHeader(
-                        'Данные приемки',
-                        Icons.local_shipping_outlined,
-                        accent: Colors.teal.shade700,
+                          _responsiveFormFields([
+                            DropdownButtonFormField<String>(
+                              initialValue: supplierId,
+                              decoration: const InputDecoration(
+                                labelText: 'Поставщик',
+                              ),
+                              items: [
+                                for (final supplier in suppliers)
+                                  DropdownMenuItem(
+                                    value: supplier.id,
+                                    child: Text(supplier.name),
+                                  ),
+                              ],
+                              onChanged: (value) {
+                                if (value != null) {
+                                  setDialogState(() => supplierId = value);
+                                }
+                              },
+                            ),
+                            TextFormField(
+                              controller: contract,
+                              decoration: const InputDecoration(
+                                labelText: 'Номер договора',
+                              ),
+                            ),
+                            OutlinedButton.icon(
+                              onPressed: () async {
+                                final selected = await showDatePicker(
+                                  context: dialogContext,
+                                  initialDate: deliveryDate,
+                                  firstDate: DateTime(2000),
+                                  lastDate: DateTime(2100),
+                                );
+                                if (selected != null) {
+                                  setDialogState(() => deliveryDate = selected);
+                                }
+                              },
+                              icon: const Icon(Icons.calendar_today_outlined),
+                              label: Text(
+                                'Дата поставки: ${_formatDate(deliveryDate)}',
+                              ),
+                            ),
+                            TextFormField(
+                              controller: vehicle,
+                              decoration: const InputDecoration(
+                                labelText: 'Госномер автомобиля',
+                              ),
+                            ),
+                            TextFormField(
+                              controller: driver,
+                              decoration: const InputDecoration(
+                                labelText: 'Водитель ФИО',
+                              ),
+                            ),
+                            TextFormField(
+                              controller: ttn,
+                              decoration: const InputDecoration(
+                                labelText: 'Номер ТТН / CMR',
+                              ),
+                            ),
+                            DropdownButtonFormField<String>(
+                              initialValue: warehouseId,
+                              decoration: const InputDecoration(
+                                labelText: 'Номер склада',
+                              ),
+                              items: [
+                                for (final warehouse in warehouses)
+                                  DropdownMenuItem(
+                                    value: warehouse.id,
+                                    child: Text(warehouse.number),
+                                  ),
+                              ],
+                              onChanged: (value) {
+                                if (value != null) {
+                                  setDialogState(() => warehouseId = value);
+                                }
+                              },
+                            ),
+                          ], desktopColumns: 3),
+                        ],
                       ),
-                      _responsiveFormFields([
-                        DropdownButtonFormField<String>(
-                          initialValue: supplierId,
-                          decoration: const InputDecoration(
-                            labelText: 'Поставщик',
-                          ),
-                          items: [
-                            for (final supplier in suppliers)
-                              DropdownMenuItem(
-                                value: supplier.id,
-                                child: Text(supplier.name),
-                              ),
-                          ],
-                          onChanged: (value) {
-                            if (value != null) {
-                              setDialogState(() => supplierId = value);
-                            }
-                          },
-                        ),
-                        TextFormField(
-                          controller: contract,
-                          decoration: const InputDecoration(
-                            labelText: 'Номер договора',
-                          ),
-                        ),
-                        OutlinedButton.icon(
-                          onPressed: () async {
-                            final selected = await showDatePicker(
-                              context: dialogContext,
-                              initialDate: deliveryDate,
-                              firstDate: DateTime(2000),
-                              lastDate: DateTime(2100),
-                            );
-                            if (selected != null) {
-                              setDialogState(() => deliveryDate = selected);
-                            }
-                          },
-                          icon: const Icon(Icons.calendar_today_outlined),
-                          label: Text(
-                            'Дата поставки: ${_formatDate(deliveryDate)}',
-                          ),
-                        ),
-                        TextFormField(
-                          controller: vehicle,
-                          decoration: const InputDecoration(
-                            labelText: 'Госномер автомобиля',
-                          ),
-                        ),
-                        TextFormField(
-                          controller: driver,
-                          decoration: const InputDecoration(
-                            labelText: 'Водитель ФИО',
-                          ),
-                        ),
-                        TextFormField(
-                          controller: ttn,
-                          decoration: const InputDecoration(
-                            labelText: 'Номер ТТН / CMR',
-                          ),
-                        ),
-                        DropdownButtonFormField<String>(
-                          initialValue: warehouseId,
-                          decoration: const InputDecoration(
-                            labelText: 'Номер склада',
-                          ),
-                          items: [
-                            for (final warehouse in warehouses)
-                              DropdownMenuItem(
-                                value: warehouse.id,
-                                child: Text(warehouse.number),
-                              ),
-                          ],
-                          onChanged: (value) {
-                            if (value != null) {
-                              setDialogState(() => warehouseId = value);
-                            }
-                          },
-                        ),
-                      ], desktopColumns: 3),
-                    ],
+                    ),
                   ),
                 ),
+                actions: [
+                  TextButton(
+                    onPressed: isSaving
+                        ? null
+                        : () => Navigator.pop(dialogContext, false),
+                    child: const Text('Отмена'),
+                  ),
+                  FilledButton(
+                    onPressed: isSaving
+                        ? null
+                        : () async {
+                            setDialogState(() => submitError = null);
+                            if (!formKey.currentState!.validate()) return;
+                            if (lines.any((line) {
+                              final categoryName = categories
+                                  .firstWhere(
+                                    (category) =>
+                                        category.id == line.categoryId,
+                                  )
+                                  .name;
+                              return _hasInvalidParameters(line.parameters) ||
+                                  _hasMissingRequiredParameters(
+                                    line.parameters,
+                                    categoryName,
+                                  );
+                            })) {
+                              setDialogState(
+                                () => submitError = 'Проверьте параметры и заполните обязательные поля категории.',
+                              );
+                              return;
+                            }
+                            final items = lines.map((line) {
+                              final parameterValues = _serializeParameters(
+                                line.parameters,
+                              );
+                              return <String, Object?>{
+                                'categoryId': line.categoryId,
+                                'name': line.name.text.trim(),
+                                'unit': line.unit,
+                                'quantity': double.parse(
+                                  line.quantity.text.replaceAll(',', '.'),
+                                ),
+                                'attributes': parameterValues.attributes,
+                                'attributeUnits': parameterValues.units,
+                              };
+                            }).toList();
+                            setDialogState(() => isSaving = true);
+                            try {
+                              await _service.receive({
+                                'items': items,
+                                'supplierId': supplierId,
+                                'contractNumber': contract.text.trim(),
+                                'deliveryDate': _formatDate(deliveryDate),
+                                'vehicleNumber': vehicle.text.trim(),
+                                'driverName': driver.text.trim(),
+                                'ttnCmr': ttn.text.trim(),
+                                'warehouseId': warehouseId,
+                              });
+                              if (dialogContext.mounted) {
+                                Navigator.pop(dialogContext, true);
+                              }
+                            } catch (error) {
+                              if (dialogContext.mounted) {
+                                setDialogState(
+                                  () => submitError =
+                                      'Не удалось сохранить приемку: $error',
+                                );
+                              }
+                            } finally {
+                              if (dialogContext.mounted) {
+                                setDialogState(() => isSaving = false);
+                              }
+                            }
+                          },
+                    child: isSaving
+                        ? const SizedBox(
+                            width: 18,
+                            height: 18,
+                            child: CircularProgressIndicator(strokeWidth: 2),
+                          )
+                        : const Text('Принять'),
+                  ),
+                ],
               ),
             ),
-            actions: [
-              TextButton(
-                onPressed: () => Navigator.pop(dialogContext, false),
-                child: const Text('Отмена'),
-              ),
-              FilledButton(
-                onPressed: () {
-                  if (!formKey.currentState!.validate()) return;
-                  if (lines.any((line) {
-                    final categoryName = categories
-                        .firstWhere(
-                          (category) => category.id == line.categoryId,
-                        )
-                        .name;
-                    return _hasInvalidParameters(line.parameters) ||
-                        _hasMissingRequiredParameters(
-                          line.parameters,
-                          categoryName,
-                        );
-                  })) {
-                    ScaffoldMessenger.of(dialogContext).showSnackBar(
-                      const SnackBar(
-                        content: Text(
-                          'Проверьте параметры: укажите название и значение.',
-                        ),
-                      ),
-                    );
-                    return;
-                  }
-                  Navigator.pop(dialogContext, true);
-                },
-                child: const Text('Принять'),
-              ),
-            ],
           ),
-        ),
-      ),
+        );
+      },
     );
+    final transitionCompleted = dialogRouteCompleted;
+    if (transitionCompleted != null) await transitionCompleted;
     if (saved == true && mounted) {
-      final items = lines.map((line) {
-        final parameterValues = _serializeParameters(line.parameters);
-        return <String, Object?>{
-          'categoryId': line.categoryId,
-          'name': line.name.text.trim(),
-          'unit': line.unit,
-          'quantity': double.parse(line.quantity.text.replaceAll(',', '.')),
-          'attributes': parameterValues.attributes,
-          'attributeUnits': parameterValues.units,
-        };
-      }).toList();
-      await _run(() async {
-        await _service.receive({
-          'items': items,
-          'supplierId': supplierId,
-          'contractNumber': contract.text.trim(),
-          'deliveryDate': _formatDate(deliveryDate),
-          'vehicleNumber': vehicle.text.trim(),
-          'driverName': driver.text.trim(),
-          'ttnCmr': ttn.text.trim(),
-          'warehouseId': warehouseId,
-        });
-      }, 'Приемка сохранена: ${lines.length} позиций');
+      await _load();
+      if (mounted) {
+        ScaffoldMessenger.of(context).showSnackBar(
+          SnackBar(content: Text('Приемка сохранена: ${lines.length} позиций')),
+        );
+      }
     }
     contract.dispose();
     vehicle.dispose();

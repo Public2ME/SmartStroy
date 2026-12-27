@@ -28,6 +28,7 @@ describe('UsersService', () => {
       update: vi.fn(),
       updateMany: vi.fn(),
     },
+    stockWarehouse: { updateMany: vi.fn() },
   };
   const service = new UsersService(prisma as unknown as PrismaService);
 
@@ -75,6 +76,34 @@ describe('UsersService', () => {
     ).rejects.toBeInstanceOf(ConflictException);
 
     expect(prisma.user.update).not.toHaveBeenCalled();
+  });
+
+  it('unassigns warehouses when a user loses the storekeeper role', async () => {
+    const userId = '00000000-0000-4000-8000-000000000005';
+    prisma.user.findUnique.mockResolvedValueOnce({
+      id: userId,
+      roles: [{ role: { code: 'STOREKEEPER' } }],
+    });
+    transaction.user.update.mockResolvedValue({
+      id: userId,
+      email: 'user@example.by',
+      fullName: 'Иван Иванов',
+      isActive: true,
+      accountType: 'INDIVIDUAL',
+      companyName: null,
+      taxId: null,
+      registrationCountry: 'RB',
+      phone: null,
+      createdAt: new Date(),
+      roles: [{ role: { code: 'ACCOUNTANT', name: 'Бухгалтер' } }],
+    });
+
+    await service.update(userId, { roleCode: 'ACCOUNTANT' }, adminId);
+
+    expect(transaction.stockWarehouse.updateMany).toHaveBeenCalledWith({
+      where: { storekeeperUserId: userId },
+      data: { storekeeperUserId: null },
+    });
   });
 
   it('creates a supplier directory entry when an admin assigns the supplier role', async () => {

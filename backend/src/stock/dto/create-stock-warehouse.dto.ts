@@ -1,4 +1,4 @@
-import { IsString, MaxLength, MinLength } from 'class-validator';
+import { IsString, IsUUID, MaxLength, MinLength } from 'class-validator';
 
 export class CreateStockWarehouseDto {
   @IsString()
@@ -10,6 +10,9 @@ export class CreateStockWarehouseDto {
   @MinLength(1)
   @MaxLength(300)
   address!: string;
+
+  @IsUUID()
+  storekeeperUserId!: string;
 
   @IsString()
   @MinLength(1)

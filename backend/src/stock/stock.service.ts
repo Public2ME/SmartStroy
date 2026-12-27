@@ -1,16 +1,26 @@
 import {
   BadRequestException,
   ConflictException,
+  ForbiddenException,
   Injectable,
   NotFoundException,
 } from '@nestjs/common';
 import { createHash } from 'node:crypto';
-import { Prisma } from '../generated/prisma/client.js';
+import {
+  Prisma,
+  StockShipmentPaymentMethod,
+  StockShipmentStatus,
+} from '../generated/prisma/client.js';
 import { PrismaService } from '../prisma/prisma.service.js';
 import { CreateStockCategoryDto } from './dto/create-stock-category.dto.js';
 import { CreateStockItemDto } from './dto/create-stock-item.dto.js';
 import { CreateStockIssueDto } from './dto/create-stock-issue.dto.js';
-import { CreateStockShipmentDto } from './dto/create-stock-shipment.dto.js';
+import {
+  ConfirmStockShipmentDto,
+  CreateStockShipmentDto,
+  StockShipmentConfirmationAction,
+  UpdateStockShipmentPricingDto,
+} from './dto/create-stock-shipment.dto.js';
 import {
   CreateStockReceiptDto,
   type StockReceiptLineDto,
@@ -40,6 +50,7 @@ const warehouseSelect = {
   id: true,
   number: true,
   address: true,
+  storekeeperUserId: true,
   storekeeperName: true,
   phone: true,
   createdAt: true,
@@ -138,14 +149,19 @@ export class StockService {
     return { deleted: true };
   }
 
-  async listItems(categoryId: string) {
+  async listItems(categoryId: string, userId: string) {
     await this.ensureCategoryExists(categoryId);
-    return this.prisma.stockItem.findMany({
+    const items = await this.prisma.stockItem.findMany({
       where: { categoryId },
       orderBy: { name: 'asc' },
       include: {
         _count: {
-          select: { receipts: true, balances: true, shipmentLines: true },
+          select: {
+            receipts: true,
+            balances: true,
+            issues: true,
+            shipmentLines: true,
+          },
         },
         balances: {
           where: { quantity: { gt: 0 } },
@@ -162,12 +178,52 @@ export class StockService {
         },
       },
     });
+    const warehouseId = await this.getStorekeeperWarehouseId(userId);
+    if (warehouseId === undefined) {
+      return items.map((item) => ({ ...item, canManage: true }));
+    }
+    if (warehouseId === null) {
+      return items.map((item) => ({ ...item, canManage: false }));
+    }
+    const manageableItems = await this.prisma.stockItem.findMany({
+      where: {
+        categoryId,
+        ...this.storekeeperItemScope(warehouseId),
+      },
+      select: { id: true },
+    });
+    const manageableItemIds = new Set(manageableItems.map(({ id }) => id));
+    return items.map((item) => ({
+      ...item,
+      canManage: manageableItemIds.has(item.id),
+    }));
   }
 
-  async createItem(categoryId: string, input: CreateStockItemDto) {
+  async createItem(
+    categoryId: string,
+    input: CreateStockItemDto,
+    actorId: string,
+  ) {
     const category = await this.ensureCategoryExists(categoryId);
     const name = input.name.trim();
     if (!name) throw new BadRequestException('Укажите наименование товара.');
+    const storekeeperWarehouseId =
+      await this.getStorekeeperWarehouseId(actorId);
+    if (storekeeperWarehouseId !== undefined) {
+      if (!storekeeperWarehouseId) {
+        throw new ForbiddenException(
+          'Для управления товарами назначьте вам склад.',
+        );
+      }
+      if (!input.initialWarehouseId) {
+        throw new BadRequestException('Выберите ваш склад для позиции.');
+      }
+      if (input.initialWarehouseId !== storekeeperWarehouseId) {
+        throw new ForbiddenException(
+          'Создавать позиции можно только на закрепленном за вами складе.',
+        );
+      }
+    }
     const { attributes, attributeUnits } = normalizeStockItemSpecification(
       category.name,
       input.attributes ?? {},
@@ -192,12 +248,17 @@ export class StockService {
     try {
       return await this.prisma.$transaction(async (transaction) => {
         let warehouseId: string | undefined;
-        if (quantity.greaterThan(0)) {
+        if (quantity.greaterThan(0) || storekeeperWarehouseId !== undefined) {
           const warehouse = await transaction.stockWarehouse.findFirst({
             where: { id: input.initialWarehouseId, deletedAt: null },
             select: { id: true },
           });
           if (!warehouse) throw new NotFoundException('Склад не найден.');
+          await this.ensureStorekeeperWarehouseAccess(
+            transaction,
+            actorId,
+            warehouse.id,
+          );
           warehouseId = warehouse.id;
         }
 
@@ -241,7 +302,7 @@ export class StockService {
     }
   }
 
-  async updateItem(id: string, input: UpdateStockItemDto) {
+  async updateItem(id: string, input: UpdateStockItemDto, actorId: string) {
     if (Object.values(input).every((value) => value === undefined)) {
       throw new BadRequestException('Укажите данные для изменения.');
     }
@@ -249,6 +310,7 @@ export class StockService {
       where: { id },
     });
     if (!current) throw new NotFoundException('Товар не найден.');
+    await this.ensureStorekeeperItemAccess(id, actorId);
 
     const name = input.name?.trim() ?? current.name;
     if (!name) throw new BadRequestException('Укажите наименование товара.');
@@ -289,29 +351,48 @@ export class StockService {
     }
   }
 
-  async removeItem(id: string) {
+  async removeItem(id: string, actorId: string) {
     const item = await this.prisma.stockItem.findUnique({
       where: { id },
       select: {
         id: true,
         quantity: true,
         _count: {
-          select: { receipts: true, balances: true, shipmentLines: true },
+          select: {
+            receipts: true,
+            balances: true,
+            issues: true,
+            shipmentLines: true,
+          },
         },
       },
     });
     if (!item) throw new NotFoundException('Товар не найден.');
+    const storekeeperWarehouseId = await this.ensureStorekeeperItemAccess(
+      id,
+      actorId,
+    );
     if (
       item.quantity.greaterThan(0) ||
       item._count.receipts > 0 ||
-      item._count.balances > 0 ||
-      item._count.shipmentLines > 0
+      item._count.issues > 0 ||
+      item._count.shipmentLines > 0 ||
+      (storekeeperWarehouseId === undefined && item._count.balances > 0)
     ) {
       throw new ConflictException(
         'Нельзя удалить товар с остатком или историей складских операций.',
       );
     }
-    await this.prisma.stockItem.delete({ where: { id } });
+    if (storekeeperWarehouseId) {
+      await this.prisma.$transaction(async (transaction) => {
+        await transaction.stockBalance.deleteMany({
+          where: { itemId: id, warehouseId: storekeeperWarehouseId },
+        });
+        await transaction.stockItem.delete({ where: { id } });
+      });
+    } else {
+      await this.prisma.stockItem.delete({ where: { id } });
+    }
     return { deleted: true };
   }
 
@@ -323,7 +404,33 @@ export class StockService {
     });
   }
 
+  listWarehouseOptions() {
+    return this.prisma.stockWarehouse.findMany({
+      where: { deletedAt: null },
+      orderBy: { number: 'asc' },
+      select: {
+        id: true,
+        number: true,
+        storekeeperUserId: true,
+        storekeeperName: true,
+      },
+    });
+  }
+
+  listStorekeepers() {
+    return this.prisma.user.findMany({
+      where: {
+        isActive: true,
+        deletedAt: null,
+        roles: { some: { role: { code: 'STOREKEEPER' } } },
+      },
+      orderBy: { fullName: 'asc' },
+      select: { id: true, fullName: true, phone: true },
+    });
+  }
+
   async createWarehouse(input: CreateStockWarehouseDto) {
+    await this.ensureActiveStorekeeper(input.storekeeperUserId);
     if (
       !input.number.trim() ||
       !input.address.trim() ||
@@ -337,6 +444,7 @@ export class StockService {
         data: {
           number: input.number.trim(),
           address: input.address.trim(),
+          storekeeperUserId: input.storekeeperUserId,
           storekeeperName: input.storekeeperName.trim(),
           phone: input.phone.trim(),
         },
@@ -357,7 +465,13 @@ export class StockService {
     ) {
       throw new BadRequestException('Заполните все поля склада.');
     }
-    await this.ensureWarehouseExists(id);
+    const current = await this.ensureWarehouseExists(id);
+    if (
+      input.storekeeperUserId !== undefined &&
+      input.storekeeperUserId !== current.storekeeperUserId
+    ) {
+      await this.ensureActiveStorekeeper(input.storekeeperUserId);
+    }
     try {
       return await this.prisma.stockWarehouse.update({
         where: { id },
@@ -368,6 +482,9 @@ export class StockService {
           ...(input.address === undefined
             ? {}
             : { address: input.address.trim() }),
+          ...(input.storekeeperUserId === undefined
+            ? {}
+            : { storekeeperUserId: input.storekeeperUserId }),
           ...(input.storekeeperName === undefined
             ? {}
             : { storekeeperName: input.storekeeperName.trim() }),
@@ -408,7 +525,7 @@ export class StockService {
     });
   }
 
-  async receive(input: CreateStockReceiptDto) {
+  async receive(input: CreateStockReceiptDto, userId: string) {
     const receiptItems = input.items ?? [legacyReceiptLine(input)];
     if (receiptItems.length === 0 || receiptItems.length > 100) {
       throw new BadRequestException(
@@ -476,6 +593,11 @@ export class StockService {
     });
 
     return this.prisma.$transaction(async (transaction) => {
+      await this.ensureStorekeeperWarehouseAccess(
+        transaction,
+        userId,
+        input.warehouseId,
+      );
       const receipts = [];
       for (const line of preparedItems) {
         const matchingItems = await this.findItemsBySpecification(
@@ -552,12 +674,17 @@ export class StockService {
     });
   }
 
-  async issue(input: CreateStockIssueDto) {
+  async issue(input: CreateStockIssueDto, userId: string) {
     const quantity = new Prisma.Decimal(input.quantity);
     const reason = input.reason?.trim() ?? '';
     const documentNumber = input.documentNumber?.trim() ?? '';
 
     return this.prisma.$transaction(async (transaction) => {
+      await this.ensureStorekeeperWarehouseAccess(
+        transaction,
+        userId,
+        input.warehouseId,
+      );
       const [item, warehouse] = await Promise.all([
         transaction.stockItem.findUnique({
           where: { id: input.itemId },
@@ -641,20 +768,63 @@ export class StockService {
       );
   }
 
-  listShipments() {
-    return this.prisma.stockShipment.findMany({
-      orderBy: [{ shipmentDate: 'desc' }, { createdAt: 'desc' }],
-      include: {
-        lines: { orderBy: { id: 'asc' } },
-        documents: { orderBy: [{ documentDate: 'desc' }, { number: 'asc' }] },
-        warehouse: { select: { id: true, number: true } },
+  listShipmentBuyers() {
+    return this.prisma.buyer.findMany({
+      where: { deletedAt: null },
+      orderBy: { name: 'asc' },
+      select: {
+        id: true,
+        name: true,
+        taxId: true,
+        registrationCountry: true,
+        address: true,
+        contactPerson: true,
+        email: true,
+        phone: true,
       },
     });
   }
 
-  async createShipment(input: CreateStockShipmentDto) {
+  async listShipments(userId: string) {
+    const shipments = await this.prisma.stockShipment.findMany({
+      orderBy: [{ shipmentDate: 'desc' }, { createdAt: 'desc' }],
+      include: {
+        lines: { orderBy: { id: 'asc' } },
+        documents: { orderBy: [{ documentDate: 'desc' }, { number: 'asc' }] },
+        warehouse: {
+          select: { id: true, number: true, storekeeperUserId: true },
+        },
+      },
+    });
+    const isStorekeeper = await this.prisma.userRole.findFirst({
+      where: { userId, role: { code: 'STOREKEEPER' } },
+      select: { userId: true },
+    });
+    if (!isStorekeeper) return shipments;
+
+    return shipments.map((shipment) =>
+      shipment.paymentMethod === StockShipmentPaymentMethod.CASH
+        ? shipment
+        : {
+            ...shipment,
+            totalAmount: null,
+            lines: shipment.lines.map((line) => ({
+              ...line,
+              unitPrice: null,
+              lineTotal: null,
+            })),
+          },
+    );
+  }
+
+  async createShipment(input: CreateStockShipmentDto, userId: string) {
     return this.prisma.$transaction(async (transaction) => {
-      const prepared = await this.prepareShipment(transaction, input);
+      await this.ensureStorekeeperWarehouseAccess(
+        transaction,
+        userId,
+        input.warehouseId,
+      );
+      const prepared = await this.prepareShipment(transaction, input, userId);
       await this.changeShipmentInventory(
         transaction,
         prepared.warehouseId,
@@ -679,16 +849,44 @@ export class StockService {
     });
   }
 
-  async updateShipment(id: string, input: CreateStockShipmentDto) {
+  async updateShipment(
+    id: string,
+    input: CreateStockShipmentDto,
+    userId: string,
+  ) {
     return this.prisma.$transaction(async (transaction) => {
       const existing = await transaction.stockShipment.findUnique({
         where: { id },
         select: {
           warehouseId: true,
+          status: true,
           lines: { select: { itemId: true, quantity: true } },
         },
       });
       if (!existing) throw new NotFoundException('Отгрузка не найдена.');
+      if (existing.status === StockShipmentStatus.SHIPPED) {
+        throw new ConflictException('Отгруженную отгрузку нельзя изменить.');
+      }
+      const isStorekeeper = await transaction.userRole.findFirst({
+        where: { userId, role: { code: 'STOREKEEPER' } },
+        select: { userId: true },
+      });
+      if (isStorekeeper) {
+        throw new ForbiddenException(
+          'План отгрузки может изменить только бухгалтер.',
+        );
+      }
+      await this.ensureStorekeeperWarehouseAccess(
+        transaction,
+        userId,
+        existing.warehouseId,
+      );
+      const prepared = await this.prepareShipment(transaction, input, userId);
+      await this.ensureStorekeeperWarehouseAccess(
+        transaction,
+        userId,
+        prepared.warehouseId,
+      );
 
       await this.changeShipmentInventory(
         transaction,
@@ -696,7 +894,6 @@ export class StockService {
         existing.lines,
         'restore',
       );
-      const prepared = await this.prepareShipment(transaction, input);
       await this.changeShipmentInventory(
         transaction,
         prepared.warehouseId,
@@ -708,6 +905,7 @@ export class StockService {
         where: { id },
         data: {
           ...data,
+          status: StockShipmentStatus.WAITING_STOREKEEPER,
           lines: { deleteMany: {}, create: lines },
           documents: {
             deleteMany: {},
@@ -723,16 +921,198 @@ export class StockService {
     });
   }
 
-  async removeShipment(id: string) {
+  async confirmShipment(
+    id: string,
+    input: ConfirmStockShipmentDto,
+    userId: string,
+  ) {
+    return this.prisma.$transaction(async (transaction) => {
+      const shipment = await transaction.stockShipment.findUnique({
+        where: { id },
+        select: {
+          id: true,
+          status: true,
+          warehouseId: true,
+          paymentMethod: true,
+          lines: { select: { id: true, quantity: true } },
+        },
+      });
+      if (!shipment) throw new NotFoundException('Отгрузка не найдена.');
+      const isStorekeeper = await transaction.userRole.findFirst({
+        where: { userId, role: { code: 'STOREKEEPER' } },
+        select: { userId: true },
+      });
+      if (!isStorekeeper) {
+        throw new ForbiddenException(
+          'Подтвердить отгрузку может только кладовщик.',
+        );
+      }
+      await this.ensureStorekeeperWarehouseAccess(
+        transaction,
+        userId,
+        shipment.warehouseId,
+      );
+      if (shipment.status !== StockShipmentStatus.WAITING_STOREKEEPER) {
+        throw new ConflictException(
+          'Эта отгрузка сейчас не ожидает проверки кладовщиком.',
+        );
+      }
+
+      const checkedLines = new Map(input.lines.map((line) => [line.id, line]));
+      if (
+        checkedLines.size !== shipment.lines.length ||
+        shipment.lines.some((line) => !checkedLines.has(line.id))
+      ) {
+        throw new BadRequestException(
+          'Укажите фактическое количество для каждой позиции.',
+        );
+      }
+      if (input.lines.some((line) => !line.checked)) {
+        throw new BadRequestException('Отметьте проверку каждой позиции.');
+      }
+
+      const mismatches = shipment.lines.filter((line) => {
+        const checkedLine = checkedLines.get(line.id);
+        return (
+          checkedLine === undefined ||
+          !line.quantity.equals(new Prisma.Decimal(checkedLine.actualQuantity))
+        );
+      });
+      if (
+        input.action === StockShipmentConfirmationAction.SHIP &&
+        mismatches.length > 0
+      ) {
+        throw new BadRequestException(
+          'Есть расхождения по количеству. Запросите корректировку отгрузки.',
+        );
+      }
+      if (
+        input.action === StockShipmentConfirmationAction.REQUEST_CORRECTION &&
+        mismatches.length === 0
+      ) {
+        throw new BadRequestException(
+          'Расхождений нет. Используйте кнопку «Отгружено».',
+        );
+      }
+
+      for (const line of shipment.lines) {
+        const checkedLine = checkedLines.get(line.id);
+        if (!checkedLine) continue;
+        await transaction.stockShipmentLine.update({
+          where: { id: line.id },
+          data: {
+            checkedQuantity: new Prisma.Decimal(checkedLine.actualQuantity),
+            isChecked: checkedLine.checked,
+          },
+        });
+      }
+
+      const updatedShipment = await transaction.stockShipment.update({
+        where: { id },
+        data: {
+          status:
+            input.action === StockShipmentConfirmationAction.SHIP
+              ? StockShipmentStatus.SHIPPED
+              : StockShipmentStatus.CORRECTION_REQUESTED,
+        },
+        include: {
+          lines: { orderBy: { id: 'asc' } },
+          documents: { orderBy: [{ documentDate: 'desc' }, { number: 'asc' }] },
+          warehouse: { select: { id: true, number: true } },
+        },
+      });
+      if (shipment.paymentMethod === StockShipmentPaymentMethod.CASH) {
+        return updatedShipment;
+      }
+      return {
+        ...updatedShipment,
+        totalAmount: null,
+        lines: updatedShipment.lines.map((line) => ({
+          ...line,
+          unitPrice: null,
+          lineTotal: null,
+        })),
+      };
+    });
+  }
+
+  async priceShipment(id: string, input: UpdateStockShipmentPricingDto) {
+    return this.prisma.$transaction(async (transaction) => {
+      const shipment = await transaction.stockShipment.findUnique({
+        where: { id },
+        select: {
+          id: true,
+          totalAmount: true,
+          lines: { select: { id: true, quantity: true } },
+        },
+      });
+      if (!shipment) throw new NotFoundException('Отгрузка не найдена.');
+      if (shipment.totalAmount !== null) {
+        throw new ConflictException('Отгрузка уже оценена.');
+      }
+
+      const pricesByLineId = new Map(
+        input.lines.map((line) => [line.id, line.unitPrice]),
+      );
+      if (
+        pricesByLineId.size !== shipment.lines.length ||
+        shipment.lines.some((line) => !pricesByLineId.has(line.id))
+      ) {
+        throw new BadRequestException(
+          'Укажите цену для каждой позиции отгрузки.',
+        );
+      }
+
+      let totalAmount = new Prisma.Decimal(0);
+      for (const line of shipment.lines) {
+        const unitPrice = new Prisma.Decimal(pricesByLineId.get(line.id)!);
+        const lineTotal = line.quantity
+          .mul(unitPrice)
+          .toDecimalPlaces(2, Prisma.Decimal.ROUND_HALF_UP);
+        totalAmount = totalAmount.plus(lineTotal);
+        await transaction.stockShipmentLine.update({
+          where: { id: line.id },
+          data: { unitPrice, lineTotal },
+        });
+      }
+
+      return transaction.stockShipment.update({
+        where: { id },
+        data: { totalAmount },
+        include: {
+          lines: { orderBy: { id: 'asc' } },
+          documents: { orderBy: [{ documentDate: 'desc' }, { number: 'asc' }] },
+          warehouse: { select: { id: true, number: true } },
+        },
+      });
+    });
+  }
+
+  async removeShipment(id: string, userId: string) {
     return this.prisma.$transaction(async (transaction) => {
       const shipment = await transaction.stockShipment.findUnique({
         where: { id },
         select: {
           warehouseId: true,
+          status: true,
           lines: { select: { itemId: true, quantity: true } },
         },
       });
       if (!shipment) throw new NotFoundException('Отгрузка не найдена.');
+      const isStorekeeper = await transaction.userRole.findFirst({
+        where: { userId, role: { code: 'STOREKEEPER' } },
+        select: { userId: true },
+      });
+      if (isStorekeeper && shipment.status === StockShipmentStatus.SHIPPED) {
+        throw new ForbiddenException(
+          'Кладовщик не может удалить уже отгруженную позицию.',
+        );
+      }
+      await this.ensureStorekeeperWarehouseAccess(
+        transaction,
+        userId,
+        shipment.warehouseId,
+      );
 
       await this.changeShipmentInventory(
         transaction,
@@ -748,7 +1128,34 @@ export class StockService {
   private async prepareShipment(
     transaction: Prisma.TransactionClient,
     input: CreateStockShipmentDto,
+    userId: string,
   ) {
+    const isStorekeeper = await transaction.userRole.findFirst({
+      where: { userId, role: { code: 'STOREKEEPER' } },
+      select: { userId: true },
+    });
+    const pricedLineCount = input.lines.filter(
+      (line) => line.unitPrice !== undefined && line.unitPrice !== null,
+    ).length;
+    if (pricedLineCount > 0 && pricedLineCount !== input.lines.length) {
+      throw new BadRequestException(
+        'Укажите цену для всех позиций или оставьте всю отгрузку без оценки.',
+      );
+    }
+    if (isStorekeeper && pricedLineCount > 0) {
+      throw new ForbiddenException(
+        'Кладовщик не может указывать стоимость отгрузки.',
+      );
+    }
+    if (
+      isStorekeeper &&
+      (input.paymentMethod ?? StockShipmentPaymentMethod.CASHLESS) !==
+        StockShipmentPaymentMethod.CASH
+    ) {
+      throw new BadRequestException(
+        'Кладовщик может оформить только отгрузку за наличный расчет.',
+      );
+    }
     const [warehouse, buyer] = await Promise.all([
       transaction.stockWarehouse.findFirst({
         where: { id: input.warehouseId, deletedAt: null },
@@ -788,10 +1195,16 @@ export class StockService {
       const item = itemsById.get(line.itemId);
       if (!item) throw new NotFoundException('Позиция не найдена.');
       const quantity = new Prisma.Decimal(line.quantity);
-      const unitPrice = new Prisma.Decimal(line.unitPrice);
-      const lineTotal = quantity
-        .mul(unitPrice)
-        .toDecimalPlaces(2, Prisma.Decimal.ROUND_HALF_UP);
+      const unitPrice =
+        line.unitPrice === undefined || line.unitPrice === null
+          ? null
+          : new Prisma.Decimal(line.unitPrice);
+      const lineTotal =
+        unitPrice === null
+          ? null
+          : quantity
+              .mul(unitPrice)
+              .toDecimalPlaces(2, Prisma.Decimal.ROUND_HALF_UP);
       return {
         itemId: item.id,
         itemName: item.name,
@@ -814,10 +1227,13 @@ export class StockService {
         ? new Date(`${document.documentDate.slice(0, 10)}T00:00:00.000Z`)
         : null,
     }));
-    const totalAmount = lines.reduce(
-      (total, line) => total.plus(line.lineTotal),
-      new Prisma.Decimal(0),
-    );
+    const totalAmount =
+      lines[0].lineTotal === null
+        ? null
+        : lines.reduce(
+            (total, line) => total.plus(line.lineTotal!),
+            new Prisma.Decimal(0),
+          );
 
     return {
       shipmentDate: new Date(
@@ -836,7 +1252,7 @@ export class StockService {
       vehicleNumber: input.vehicleNumber?.trim() ?? '',
       driverName: input.driverName?.trim() ?? '',
       currency: 'BYN',
-      paymentMethod: input.paymentMethod ?? 'CASHLESS',
+      paymentMethod: input.paymentMethod ?? StockShipmentPaymentMethod.CASHLESS,
       totalAmount,
       lines,
       documents,
@@ -933,10 +1349,121 @@ export class StockService {
   private async ensureWarehouseExists(id: string) {
     const warehouse = await this.prisma.stockWarehouse.findFirst({
       where: { id, deletedAt: null },
-      select: { id: true },
+      select: { id: true, storekeeperUserId: true },
     });
     if (!warehouse) throw new NotFoundException('Склад не найден.');
     return warehouse;
+  }
+
+  private async ensureActiveStorekeeper(userId: string | null) {
+    if (!userId) {
+      throw new BadRequestException(
+        'Выберите пользователя с ролью «Кладовщик».',
+      );
+    }
+    const storekeeper = await this.prisma.user.findFirst({
+      where: {
+        id: userId,
+        isActive: true,
+        deletedAt: null,
+        roles: { some: { role: { code: 'STOREKEEPER' } } },
+      },
+      select: { id: true },
+    });
+    if (!storekeeper) {
+      throw new BadRequestException(
+        'Выберите активного пользователя с ролью «Кладовщик».',
+      );
+    }
+  }
+
+  private async ensureStorekeeperWarehouseAccess(
+    transaction: Prisma.TransactionClient,
+    userId: string,
+    warehouseId: string,
+  ) {
+    const assignment = await transaction.userRole.findFirst({
+      where: { userId, role: { code: 'STOREKEEPER' } },
+      select: { userId: true },
+    });
+    if (!assignment) return;
+
+    const warehouse = await transaction.stockWarehouse.findFirst({
+      where: {
+        id: warehouseId,
+        storekeeperUserId: userId,
+        deletedAt: null,
+      },
+      select: { id: true },
+    });
+    if (!warehouse) {
+      throw new ForbiddenException(
+        'Складские операции доступны только на закрепленном за вами складе.',
+      );
+    }
+  }
+
+  private async getStorekeeperWarehouseId(
+    userId: string,
+  ): Promise<string | null | undefined> {
+    const assignment = await this.prisma.userRole.findFirst({
+      where: { userId, role: { code: 'STOREKEEPER' } },
+      select: { userId: true },
+    });
+    if (!assignment) return undefined;
+
+    const warehouse = await this.prisma.stockWarehouse.findFirst({
+      where: { storekeeperUserId: userId, deletedAt: null },
+      select: { id: true },
+    });
+    return warehouse?.id ?? null;
+  }
+
+  private storekeeperItemScope(warehouseId: string) {
+    return {
+      AND: [
+        {
+          OR: [
+            { balances: { some: { warehouseId } } },
+            { receipts: { some: { warehouseId } } },
+            { issues: { some: { warehouseId } } },
+            { shipmentLines: { some: { shipment: { warehouseId } } } },
+          ],
+        },
+        { balances: { none: { warehouseId: { not: warehouseId } } } },
+        { receipts: { none: { warehouseId: { not: warehouseId } } } },
+        { issues: { none: { warehouseId: { not: warehouseId } } } },
+        {
+          shipmentLines: {
+            none: { shipment: { warehouseId: { not: warehouseId } } },
+          },
+        },
+      ],
+    };
+  }
+
+  private async ensureStorekeeperItemAccess(
+    itemId: string,
+    userId: string,
+  ): Promise<string | undefined> {
+    const warehouseId = await this.getStorekeeperWarehouseId(userId);
+    if (warehouseId === undefined) return undefined;
+    if (!warehouseId) {
+      throw new ForbiddenException(
+        'Для управления товарами назначьте вам склад.',
+      );
+    }
+
+    const item = await this.prisma.stockItem.findFirst({
+      where: { id: itemId, ...this.storekeeperItemScope(warehouseId) },
+      select: { id: true },
+    });
+    if (!item) {
+      throw new ForbiddenException(
+        'Изменять товар можно только если он относится к вашему складу.',
+      );
+    }
+    return warehouseId;
   }
 
   private throwForDuplicateCategory(error: unknown): void {

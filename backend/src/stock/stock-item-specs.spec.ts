@@ -1,50 +1,43 @@
 import { BadRequestException } from '@nestjs/common';
 import { normalizeStockItemSpecification } from './stock-item-specs.js';
 
-describe('normalizeStockItemSpecification catalog validation', () => {
-  it('accepts a complete pipe specification present in the local price catalog', () => {
+describe('normalizeStockItemSpecification', () => {
+  it('accepts valid pipe dimensions regardless of price catalog entries', () => {
     expect(() =>
       normalizeStockItemSpecification(
         'Труба электросварная',
         {
-          Марка: '17Г1С-У',
+          Марка: 'CUSTOM STEEL GRADE',
           Стандарт: 'ГОСТ 10704-91',
-          'Диаметр и стенка': '219 x 6',
+          'Диаметр и стенка': '220 x 6',
         },
         { 'Диаметр и стенка': 'мм' },
       ),
     ).not.toThrow();
   });
 
-  it('rejects a pipe size missing from the catalog even if its format is valid', () => {
+  it('still requires category-specific mandatory dimensions', () => {
     expect(() =>
       normalizeStockItemSpecification(
         'Труба электросварная',
         {
           Марка: '17Г1С-У',
           Стандарт: 'ГОСТ 10704-91',
-          'Диаметр и стенка': '220x6',
+          Длина: '12',
         },
-        { 'Диаметр и стенка': 'мм' },
+        { Длина: 'м' },
       ),
     ).toThrow(BadRequestException);
   });
 
-  it('uses the armature catalog for marks and diameters without inventing a standard', () => {
-    expect(() =>
-      normalizeStockItemSpecification(
-        'Арматура',
-        { Марка: 'A240', Стандарт: 'ГОСТ 5781-82', Диаметр: '12' },
-        { Диаметр: 'мм' },
-      ),
-    ).not.toThrow();
+  it('accepts valid armature marks and diameters not listed in a catalog', () => {
     expect(() =>
       normalizeStockItemSpecification(
         'Арматура',
         { Марка: 'A999', Стандарт: 'ГОСТ 5781-82', Диаметр: '12' },
         { Диаметр: 'мм' },
       ),
-    ).toThrow(BadRequestException);
+    ).not.toThrow();
   });
 
   it('requires square millimeters for cross-section', () => {

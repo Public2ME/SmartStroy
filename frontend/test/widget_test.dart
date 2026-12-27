@@ -1,3 +1,5 @@
+import 'dart:convert';
+
 import 'package:flutter_test/flutter_test.dart';
 import 'package:http/http.dart' as http;
 import 'package:material_ui/material_ui.dart';
@@ -11,6 +13,40 @@ import 'package:smartstroy_frontend/features/buyers/buyers_page.dart';
 import 'package:smartstroy_frontend/features/public/landing_page.dart';
 import 'package:smartstroy_frontend/features/stock/stock_page.dart';
 import 'package:smartstroy_frontend/features/suppliers/suppliers_page.dart';
+
+Map<String, Object?> _shipmentFixture({
+  required bool priced,
+  String paymentMethod = 'CASHLESS',
+}) => {
+  'id': 'shipment-1',
+  'shipmentNumber': 15,
+  'shipmentDate': '2026-12-23T00:00:00.000Z',
+  'buyerId': 'buyer-1',
+  'warehouseId': 'warehouse-1',
+  'counterpartyType': 'LEGAL_ENTITY',
+  'counterpartyName': 'ООО Строй',
+  'warehouseNumber': 'WH-01',
+  'storekeeperName': 'Иванов Иван',
+  'warehouse': {'storekeeperUserId': 'storekeeper-1'},
+  'currency': 'BYN',
+  'paymentMethod': paymentMethod,
+  'status': priced ? 'SHIPPED' : 'WAITING_STOREKEEPER',
+  'totalAmount': priced ? '987.65' : null,
+  'lines': [
+    {
+      'id': 'line-1',
+      'itemId': 'item-1',
+      'itemName': 'Арматура',
+      'unit': 'т',
+      'quantity': '1.000',
+      'unitPrice': priced ? '987.6500' : null,
+      'lineTotal': priced ? '987.65' : null,
+      'checkedQuantity': null,
+      'isChecked': false,
+    },
+  ],
+  'documents': [],
+};
 
 void main() {
   testWidgets('requires email and password before submitting', (tester) async {
@@ -32,6 +68,350 @@ void main() {
     expect(find.text('Введите пароль'), findsOneWidget);
     expect(submitted, isFalse);
   });
+
+  testWidgets('hides shipment prices from storekeepers', (tester) async {
+    tester.view.devicePixelRatio = 1;
+    tester.view.physicalSize = const Size(1200, 900);
+    addTearDown(tester.view.resetDevicePixelRatio);
+    addTearDown(tester.view.resetPhysicalSize);
+    final authService = AuthService(
+      client: MockClient(
+        (_) async => http.Response(
+          jsonEncode([_shipmentFixture(priced: true)]),
+          200,
+          headers: {'content-type': 'application/json; charset=utf-8'},
+        ),
+      ),
+    );
+
+    await tester.pumpWidget(
+      MaterialApp(
+        home: Scaffold(
+          body: StockPage(
+            authService: authService,
+            canWrite: false,
+            canOperate: true,
+            currentUserId: 'storekeeper-1',
+            showShipmentsOnly: true,
+          ),
+        ),
+      ),
+    );
+    await tester.pumpAndSettle();
+    final expandShipment = find.byTooltip('Показать детали отгрузки');
+    if (expandShipment.evaluate().isNotEmpty) {
+      await tester.tap(expandShipment);
+      await tester.pumpAndSettle();
+    }
+
+    expect(find.textContaining('987.65'), findsNothing);
+    expect(find.text('Не оценено'), findsNothing);
+  });
+
+  testWidgets('shows prices to storekeepers for cash shipments', (
+    tester,
+  ) async {
+    tester.view.devicePixelRatio = 1;
+    tester.view.physicalSize = const Size(1200, 900);
+    addTearDown(tester.view.resetDevicePixelRatio);
+    addTearDown(tester.view.resetPhysicalSize);
+    final authService = AuthService(
+      client: MockClient(
+        (_) async => http.Response(
+          jsonEncode([_shipmentFixture(priced: true, paymentMethod: 'CASH')]),
+          200,
+          headers: {'content-type': 'application/json; charset=utf-8'},
+        ),
+      ),
+    );
+
+    await tester.pumpWidget(
+      MaterialApp(
+        home: Scaffold(
+          body: StockPage(
+            authService: authService,
+            canWrite: false,
+            canOperate: true,
+            currentUserId: 'storekeeper-1',
+            showShipmentsOnly: true,
+          ),
+        ),
+      ),
+    );
+    await tester.pumpAndSettle();
+    await tester.tap(find.byTooltip('Показать детали отгрузки'));
+    await tester.pumpAndSettle();
+
+    expect(find.text('987.65 BYN'), findsWidgets);
+  });
+
+  testWidgets('lets an accountant enter prices for an unpriced shipment', (
+    tester,
+  ) async {
+    tester.view.devicePixelRatio = 1;
+    tester.view.physicalSize = const Size(1200, 900);
+    addTearDown(tester.view.resetDevicePixelRatio);
+    addTearDown(tester.view.resetPhysicalSize);
+    var isPriced = false;
+    var pricingRequestBody = '';
+    final authService = AuthService(
+      client: MockClient((request) async {
+        if (request.url.path == '/stock/shipments/shipment-1/pricing') {
+          pricingRequestBody = request.body;
+          isPriced = true;
+          return http.Response('{}', 200);
+        }
+        return http.Response(
+          jsonEncode([_shipmentFixture(priced: isPriced)]),
+          200,
+          headers: {'content-type': 'application/json; charset=utf-8'},
+        );
+      }),
+    );
+
+    await tester.pumpWidget(
+      MaterialApp(
+        home: Scaffold(
+          body: StockPage(
+            authService: authService,
+            canWrite: true,
+            canPriceShipments: true,
+            showShipmentsOnly: true,
+          ),
+        ),
+      ),
+    );
+    await tester.pumpAndSettle();
+    await tester.tap(find.byTooltip('Указать цены'));
+    await tester.pumpAndSettle();
+    await tester.enterText(
+      find.widgetWithText(TextFormField, 'Цена за единицу, BYN'),
+      '12.5',
+    );
+    await tester.tap(find.text('Сохранить цены'));
+    await tester.pumpAndSettle();
+
+    expect(pricingRequestBody, contains('"id":"line-1"'));
+    expect(pricingRequestBody, contains('"unitPrice":12.5'));
+    expect(find.text('987.65 BYN'), findsOneWidget);
+  });
+
+  testWidgets('shipment managers can open the shipment creation form', (
+    tester,
+  ) async {
+    tester.view.devicePixelRatio = 1;
+    tester.view.physicalSize = const Size(1200, 900);
+    addTearDown(tester.view.resetDevicePixelRatio);
+    addTearDown(tester.view.resetPhysicalSize);
+    final authService = AuthService(
+      client: MockClient((request) async {
+        final response = switch (request.url.path) {
+          '/stock/warehouse-options' =>
+            '[{"id":"warehouse-1","number":"WH-01","address":"Минск"}]',
+          '/stock/shipment-items' =>
+            '[{"id":"item-1","name":"Труба","unit":"м",'
+                '"categoryName":"Трубы","balances":['
+                '{"warehouseId":"warehouse-1","quantity":"10"}]}]',
+          '/buyers' =>
+            '[{"id":"buyer-1","name":"ООО Покупатель",'
+                '"taxId":"123456789","registrationCountry":"RB"}]',
+          _ => '[]',
+        };
+        return http.Response(
+          response,
+          200,
+          headers: {'content-type': 'application/json; charset=utf-8'},
+        );
+      }),
+    );
+
+    await tester.pumpWidget(
+      MaterialApp(
+        home: Scaffold(
+          body: StockPage(
+            authService: authService,
+            canWrite: false,
+            canManageShipments: true,
+            canReadBuyers: true,
+            showShipmentsOnly: true,
+          ),
+        ),
+      ),
+    );
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('Создать отгрузку'));
+    await tester.pumpAndSettle();
+
+    expect(find.text('Новая отгрузка'), findsOneWidget);
+    expect(find.text('Покупатель из справочника'), findsOneWidget);
+    expect(find.text('Цена за единицу, BYN'), findsOneWidget);
+  });
+
+  testWidgets('fills warehouse phone when selecting a storekeeper', (
+    tester,
+  ) async {
+    tester.view.devicePixelRatio = 1;
+    tester.view.physicalSize = const Size(1200, 900);
+    addTearDown(tester.view.resetDevicePixelRatio);
+    addTearDown(tester.view.resetPhysicalSize);
+    final authService = AuthService(
+      client: MockClient((request) async {
+        final response = switch (request.url.path) {
+          '/stock/storekeepers' =>
+            '[{"id":"user-1","fullName":"Анна Кладовщик",'
+                '"phone":"+375 29 123-45-67"}]',
+          _ => '[]',
+        };
+        return http.Response(
+          response,
+          200,
+          headers: {'content-type': 'application/json; charset=utf-8'},
+        );
+      }),
+    );
+
+    await tester.pumpWidget(
+      MaterialApp(
+        home: Scaffold(
+          body: StockPage(
+            authService: authService,
+            canWrite: true,
+            canManageWarehouses: true,
+          ),
+        ),
+      ),
+    );
+    await tester.pumpAndSettle();
+    await tester.tap(find.byTooltip('Склады'));
+    await tester.pumpAndSettle();
+    await tester.tap(find.byTooltip('Добавить склад'));
+    await tester.pumpAndSettle();
+    await tester.tap(find.byType(DropdownButtonFormField<String>));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('Анна Кладовщик').last);
+    await tester.pumpAndSettle();
+
+    final phoneField = tester.widget<TextFormField>(
+      find.byKey(const ValueKey('warehouse-phone')),
+    );
+    expect(phoneField.controller?.text, '+375 29 123-45-67');
+  });
+
+  testWidgets(
+    'keeps receipt open and preserves values after server validation',
+    (tester) async {
+      tester.view.devicePixelRatio = 1;
+      tester.view.physicalSize = const Size(1600, 1200);
+      addTearDown(tester.view.resetDevicePixelRatio);
+      addTearDown(tester.view.resetPhysicalSize);
+      var receiptRequests = 0;
+      final authService = AuthService(
+        client: MockClient((request) async {
+          if (request.url.path == '/stock/receipts') {
+            receiptRequests++;
+            return receiptRequests == 1
+                ? http.Response(
+                    '{"message":"Проверьте спецификацию"}',
+                    400,
+                    headers: {
+                      'content-type': 'application/json; charset=utf-8',
+                    },
+                  )
+                : http.Response('{}', 201);
+          }
+          final response = switch (request.url.path) {
+            '/stock/categories' =>
+              '[{"id":"category-1","name":"Арматура","_count":{"items":0}}]',
+            '/stock/warehouse-options' =>
+              '[{"id":"warehouse-1","number":"WH-01",'
+                  '"storekeeperUserId":"storekeeper-1"}]',
+            '/stock/suppliers' => '[{"id":"supplier-1","name":"Поставщик"}]',
+            _ => '[]',
+          };
+          return http.Response(
+            response,
+            200,
+            headers: {'content-type': 'application/json; charset=utf-8'},
+          );
+        }),
+      );
+
+      await tester.pumpWidget(
+        MaterialApp(
+          home: Scaffold(
+            body: StockPage(
+              authService: authService,
+              canWrite: false,
+              canManageItems: true,
+              canOperate: true,
+              currentUserId: 'storekeeper-1',
+            ),
+          ),
+        ),
+      );
+      await tester.pumpAndSettle();
+      await tester.tap(find.text('Арматура'));
+      await tester.pumpAndSettle();
+      await tester.tap(find.byTooltip('Оформить приемку'));
+      await tester.pumpAndSettle();
+
+      expect(find.text('Добавить позицию').first, findsOneWidget);
+      expect(find.byTooltip('Добавить категорию'), findsNothing);
+      final nameField = find.widgetWithText(
+        TextFormField,
+        'Наименование товара',
+      );
+      final quantityField = find.widgetWithText(TextFormField, 'Количество');
+      final markField = find.byWidgetPredicate(
+        (widget) =>
+            widget is TextField &&
+            widget.decoration?.hintText == 'Например: A500C, A240',
+      );
+      final standardField = find.byWidgetPredicate(
+        (widget) =>
+            widget is TextField &&
+            widget.decoration?.hintText == 'Например: ГОСТ 5781-82',
+      );
+      final diameterField = find.byWidgetPredicate(
+        (widget) =>
+            widget is TextField &&
+            widget.decoration?.hintText == 'Например: 57',
+      );
+      expect(markField, findsOneWidget);
+      expect(standardField, findsOneWidget);
+      expect(diameterField, findsOneWidget);
+      await tester.enterText(nameField, 'Арматура A500C');
+      await tester.enterText(quantityField, '10');
+      await tester.enterText(markField, 'A500C');
+      await tester.enterText(standardField, 'ГОСТ 5781-82');
+      await tester.enterText(diameterField, '12');
+
+      await tester.tap(find.text('Принять'));
+      await tester.pumpAndSettle();
+
+      expect(receiptRequests, 1);
+      expect(
+        find.text('Не удалось сохранить приемку: Проверьте спецификацию'),
+        findsOneWidget,
+      );
+      expect(find.text('Приемка по накладной'), findsOneWidget);
+      expect(
+        tester.widget<TextFormField>(nameField).controller?.text,
+        'Арматура A500C',
+      );
+      expect(
+        tester.widget<TextFormField>(quantityField).controller?.text,
+        '10',
+      );
+      expect(tester.widget<TextField>(markField).controller?.text, 'A500C');
+
+      await tester.tap(find.text('Принять'));
+      await tester.pumpAndSettle();
+
+      expect(receiptRequests, 2);
+      expect(find.text('Приемка по накладной'), findsNothing);
+    },
+  );
 
   testWidgets('shows suppliers as cards on narrow screens', (tester) async {
     tester.view.devicePixelRatio = 1;
@@ -114,9 +494,12 @@ void main() {
     tester.view.physicalSize = const Size(1600, 1000);
     addTearDown(tester.view.resetDevicePixelRatio);
     addTearDown(tester.view.resetPhysicalSize);
+    var categoryRequests = 0;
+    var shipmentRequests = 0;
     final authService = AuthService(
       client: MockClient((request) async {
         if (request.url.path == '/stock/categories') {
+          categoryRequests++;
           return http.Response(
             '[{"id":"category-1","name":"Трубы","_count":{"items":1}}]',
             200,
@@ -124,6 +507,7 @@ void main() {
           );
         }
         if (request.url.path == '/stock/shipments') {
+          shipmentRequests++;
           return http.Response(
             '[{"id":"shipment-1","shipmentNumber":42,'
             '"shipmentDate":"2026-12-23",'
@@ -163,14 +547,27 @@ void main() {
       ),
     );
 
-    await tester.tap(find.text('Складской учет').last);
+    Finder railIcon(IconData icon) => find.descendant(
+      of: find.byType(NavigationRail),
+      matching: find.byIcon(icon),
+    );
+    await tester.tap(railIcon(Icons.warehouse_outlined));
     await tester.pumpAndSettle();
     expect(find.text('Трубы'), findsOneWidget);
+    expect(categoryRequests, 1);
 
-    await tester.tap(find.text('Отгрузки').last);
+    await tester.tap(railIcon(Icons.warehouse));
     await tester.pumpAndSettle();
+    expect(categoryRequests, 2);
+
+    await tester.tap(railIcon(Icons.local_shipping_outlined));
+    await tester.pumpAndSettle();
+    expect(shipmentRequests, 1);
     expect(find.textContaining('ООО Строй'), findsOneWidget);
     expect(find.text('Позиции отгрузки'), findsNothing);
+    await tester.tap(railIcon(Icons.local_shipping));
+    await tester.pumpAndSettle();
+    expect(shipmentRequests, 2);
     await tester.tap(find.byTooltip('Показать детали отгрузки'));
     await tester.pumpAndSettle();
     expect(find.text('Отгрузка'), findsOneWidget);
@@ -188,8 +585,194 @@ void main() {
     expect(find.text('125.00 BYN'), findsWidgets);
     expect(find.text('Способ оплаты:'), findsOneWidget);
     expect(find.text('ЕРИП'), findsWidgets);
-    expect(find.text('Отгрузок пока нет'), findsNothing);
   });
+
+  testWidgets('allows storekeepers to create and manage own shipments', (
+    tester,
+  ) async {
+    tester.view.devicePixelRatio = 1;
+    tester.view.physicalSize = const Size(1600, 1000);
+    addTearDown(tester.view.resetDevicePixelRatio);
+    addTearDown(tester.view.resetPhysicalSize);
+    const warehouseId = '00000000-0000-4000-8000-000000000011';
+    const itemId = '00000000-0000-4000-8000-000000000012';
+    const buyerId = '00000000-0000-4000-8000-000000000013';
+    var shipmentBuyerOptionsRequested = false;
+    var buyerDirectoryRequested = false;
+    final authService = AuthService(
+      client: MockClient((request) async {
+        if (request.url.path == '/buyers') buyerDirectoryRequested = true;
+        final response = switch (request.url.path) {
+          '/stock/warehouse-options' =>
+            '[{"id":"$warehouseId","number":"WH-01","address":"Минск",'
+                '"storekeeperUserId":"storekeeper-1"}]',
+          '/stock/shipment-items' =>
+            '[{"id":"$itemId","name":"Труба","unit":"м",'
+                '"categoryName":"Трубы","balances":['
+                '{"warehouseId":"$warehouseId","quantity":"10"}]}]',
+          '/stock/shipment-buyers' => () {
+            shipmentBuyerOptionsRequested = true;
+            return '[{"id":"$buyerId","name":"ООО Покупатель",'
+                '"taxId":"123456789","registrationCountry":"RB",'
+                '"address":"Минск","contactPerson":"Иван Иванов",'
+                '"email":"buyer@example.by","phone":"+375291234567"}]';
+          }(),
+          '/stock/shipments' =>
+            '[{"id":"shipment-1","shipmentNumber":42,'
+                '"shipmentDate":"2026-12-23","buyerId":"$buyerId",'
+                '"counterpartyType":"LEGAL_ENTITY",'
+                '"counterpartyName":"ООО Покупатель",'
+                '"warehouseId":"$warehouseId","warehouseNumber":"WH-01",'
+                '"warehouse":{"storekeeperUserId":"storekeeper-1"},'
+                '"storekeeperName":"Кладовщик","currency":"BYN",'
+                '"paymentMethod":"CASHLESS","status":"WAITING_STOREKEEPER",'
+                '"totalAmount":null,'
+                '"lines":[],"documents":[]}]',
+          _ => '[]',
+        };
+        return http.Response(
+          response,
+          200,
+          headers: {'content-type': 'application/json; charset=utf-8'},
+        );
+      }),
+    );
+
+    await tester.pumpWidget(
+      MaterialApp(
+        home: Scaffold(
+          body: StockPage(
+            authService: authService,
+            canWrite: false,
+            canOperate: true,
+            currentUserId: 'storekeeper-1',
+            showShipmentsOnly: true,
+          ),
+        ),
+      ),
+    );
+    await tester.pumpAndSettle();
+
+    expect(find.byTooltip('Сверить позиции'), findsOneWidget);
+    expect(find.byTooltip('Удалить отгрузку'), findsOneWidget);
+    await tester.tap(find.text('Создать отгрузку').first);
+    await tester.pumpAndSettle();
+
+    expect(find.text('Новая отгрузка'), findsOneWidget);
+    expect(find.text('Покупатель из справочника'), findsOneWidget);
+    expect(shipmentBuyerOptionsRequested, isTrue);
+    expect(buyerDirectoryRequested, isFalse);
+    expect(find.text('Отгрузок пока нет'), findsNothing);
+    final paymentDropdown = find.ancestor(
+      of: find.text('Способ оплаты'),
+      matching: find.byType(DropdownButtonFormField<String>),
+    );
+    final paymentField = tester.widget<DropdownButtonFormField<String>>(
+      paymentDropdown,
+    );
+    expect(paymentField.initialValue, 'CASH');
+    final cashlessMatches = find.text('Безнал').evaluate().length;
+    final eripMatches = find.text('ЕРИП').evaluate().length;
+    await tester.tap(paymentDropdown);
+    await tester.pumpAndSettle();
+    expect(find.text('Безнал'), findsNWidgets(cashlessMatches));
+    expect(find.text('ЕРИП'), findsNWidgets(eripMatches));
+  });
+
+  testWidgets(
+    'storekeepers can send a correction request from the check form',
+    (tester) async {
+      tester.view.devicePixelRatio = 1;
+      tester.view.physicalSize = const Size(1200, 900);
+      addTearDown(tester.view.resetDevicePixelRatio);
+      addTearDown(tester.view.resetPhysicalSize);
+      var correctionRequested = false;
+      var confirmationBody = '';
+      final authService = AuthService(
+        client: MockClient((request) async {
+          if (request.url.path == '/stock/shipments/shipment-1/confirmation') {
+            confirmationBody = request.body;
+            correctionRequested = true;
+            return http.Response('{}', 200);
+          }
+          final shipment = _shipmentFixture(priced: false);
+          final lines = (shipment['lines'] as List)
+              .cast<Map<String, Object?>>();
+          lines.single['unit'] = 'м';
+          if (correctionRequested) {
+            shipment['status'] = 'CORRECTION_REQUESTED';
+            lines.single['checkedQuantity'] = '0.500';
+            lines.single['isChecked'] = true;
+          }
+          return http.Response(
+            jsonEncode([shipment]),
+            200,
+            headers: {'content-type': 'application/json; charset=utf-8'},
+          );
+        }),
+      );
+
+      await tester.pumpWidget(
+        MaterialApp(
+          home: Scaffold(
+            body: StockPage(
+              authService: authService,
+              canWrite: false,
+              canOperate: true,
+              currentUserId: 'storekeeper-1',
+              showShipmentsOnly: true,
+            ),
+          ),
+        ),
+      );
+      await tester.pumpAndSettle();
+      await tester.tap(find.byTooltip('Сверить позиции'));
+      await tester.pumpAndSettle();
+      await tester.enterText(
+        find.widgetWithText(TextFormField, 'Фактическое количество, м'),
+        '0.5',
+      );
+      await tester.tap(find.byType(CheckboxListTile).first);
+      await tester.pumpAndSettle();
+      await tester.tap(find.text('Корректировка'));
+      await tester.pumpAndSettle();
+
+      expect(confirmationBody, contains('"action":"REQUEST_CORRECTION"'));
+      expect(confirmationBody, contains('"actualQuantity":0.5'));
+      expect(correctionRequested, isTrue);
+      await tester.tap(find.byTooltip('Показать детали отгрузки'));
+      await tester.pumpAndSettle();
+      expect(find.text('Запрос кладовщика на корректировку'), findsOneWidget);
+      expect(
+        find.text('Арматура: план 1.000 м, фактически 0.500 м'),
+        findsOneWidget,
+      );
+
+      await tester.pumpWidget(
+        MaterialApp(
+          home: Scaffold(
+            body: StockPage(
+              authService: authService,
+              canWrite: false,
+              canManageShipments: true,
+              canPriceShipments: true,
+              canReadBuyers: true,
+              showShipmentsOnly: true,
+            ),
+          ),
+        ),
+      );
+      await tester.pumpAndSettle();
+      final managerExpand = find.byTooltip('Показать детали отгрузки');
+      if (managerExpand.evaluate().isNotEmpty) {
+        await tester.tap(managerExpand);
+        await tester.pumpAndSettle();
+      }
+
+      expect(find.text('Запрос кладовщика на корректировку'), findsOneWidget);
+      expect(find.byTooltip('Изменить отгрузку'), findsOneWidget);
+    },
+  );
 
   testWidgets('offers all payment methods in the shipment form', (
     tester,
@@ -202,7 +785,7 @@ void main() {
     final authService = AuthService(
       client: MockClient((request) async {
         final response = switch (request.url.path) {
-          '/stock/warehouses' =>
+          '/stock/warehouse-options' =>
             '[{"id":"$warehouseId","number":"1","address":"Minsk",'
                 '"storekeeperName":"Manager","phone":"123"}]',
           '/stock/shipment-items' =>
@@ -228,6 +811,7 @@ void main() {
           body: StockPage(
             authService: authService,
             canWrite: true,
+            canOperate: true,
             canReadBuyers: true,
             showShipmentsOnly: true,
           ),

@@ -1,9 +1,8 @@
 import { BadRequestException } from '@nestjs/common';
 import { Prisma } from '../generated/prisma/client.js';
-import { stockItemCatalog } from './stock-item-catalog.js';
 
 const commonFields = ['Марка', 'Стандарт'];
-const catalogRequiredFields: Record<string, string[]> = {
+const categoryRequiredFields: Record<string, string[]> = {
   арматура: ['Диаметр'],
   спецтрубы: ['Диаметр и стенка'],
   'труба электросварная': ['Диаметр и стенка'],
@@ -155,7 +154,10 @@ export function normalizeStockItemSpecification(
     );
   }
 
-  validateCatalogSpecification(normalizeCategoryName(categoryName), attributes);
+  validateCategoryRequiredFields(
+    normalizeCategoryName(categoryName),
+    attributes,
+  );
 
   const units: Record<string, Prisma.InputJsonValue> = {};
   for (const [rawKey, rawUnit] of Object.entries(rawUnits)) {
@@ -195,49 +197,15 @@ export function normalizeStockItemSpecification(
   };
 }
 
-function validateCatalogSpecification(
+function validateCategoryRequiredFields(
   categoryName: string,
   attributes: Record<string, Prisma.InputJsonValue>,
 ) {
-  const entries = stockItemCatalog[categoryName];
-  if (!entries) return;
-
-  for (const field of catalogRequiredFields[categoryName] ?? []) {
+  for (const field of categoryRequiredFields[categoryName] ?? []) {
     if (!attributes[field]) {
       throw new BadRequestException(`Укажите параметр «${field}».`);
     }
   }
-
-  const catalogFields = new Set(entries.flatMap((entry) => Object.keys(entry)));
-  const specifiedFields = Object.keys(attributes).filter((field) =>
-    catalogFields.has(field),
-  );
-  const matchesCatalog = entries.some((entry) =>
-    specifiedFields.every(
-      (field) =>
-        entry[field] !== undefined &&
-        normalizeCatalogValue(field, String(attributes[field])) ===
-          normalizeCatalogValue(field, entry[field]),
-    ),
-  );
-  if (!matchesCatalog) {
-    throw new BadRequestException(
-      'Сочетание марки, стандарта и характеристик отсутствует в прайс-справочнике.',
-    );
-  }
-}
-
-function normalizeCatalogValue(field: string, value: string) {
-  const normalized = value
-    .trim()
-    .normalize('NFKC')
-    .replace(/\s+/g, ' ')
-    .replace(/,/g, '.')
-    .toLocaleUpperCase('ru');
-  if (field === 'Профиль') {
-    return normalized.replace(/[\s-]/g, '').replace(/^P(?=\d)/, 'Р');
-  }
-  return normalized;
 }
 
 function normalizeCategoryName(name: string) {

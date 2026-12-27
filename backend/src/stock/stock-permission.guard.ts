@@ -12,7 +12,7 @@ import { PrismaService } from '../prisma/prisma.service.js';
 
 const stockPermissionKey = 'stock.permission';
 
-export const RequireStockPermission = (permission: string) =>
+export const RequireStockPermission = (permission: string | string[]) =>
   SetMetadata(stockPermissionKey, permission);
 
 @Injectable()
@@ -27,7 +27,7 @@ export class StockPermissionGuard implements CanActivate {
     const userId = request.user?.id;
     if (!userId) throw new UnauthorizedException('Требуется авторизация.');
 
-    const permission = this.reflector.getAllAndOverride<string>(
+    const permission = this.reflector.getAllAndOverride<string | string[]>(
       stockPermissionKey,
       [context.getHandler(), context.getClass()],
     );
@@ -35,12 +35,13 @@ export class StockPermissionGuard implements CanActivate {
       throw new ForbiddenException('Для операции не задано разрешение.');
     }
 
+    const permissions = Array.isArray(permission) ? permission : [permission];
     const assignment = await this.prisma.userRole.findFirst({
       where: {
         userId,
         role: {
           permissions: {
-            some: { permission: { code: permission } },
+            some: { permission: { code: { in: permissions } } },
           },
         },
       },

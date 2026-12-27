@@ -1,4 +1,10 @@
-import { IsOptional, IsString, MaxLength, MinLength } from 'class-validator';
+import {
+  IsOptional,
+  IsString,
+  IsUUID,
+  MaxLength,
+  MinLength,
+} from 'class-validator';
 
 export class UpdateStockWarehouseDto {
   @IsOptional()
@@ -12,6 +18,10 @@ export class UpdateStockWarehouseDto {
   @MinLength(1)
   @MaxLength(300)
   address?: string;
+
+  @IsOptional()
+  @IsUUID()
+  storekeeperUserId?: string | null;
 
   @IsOptional()
   @IsString()

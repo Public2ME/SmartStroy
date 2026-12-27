@@ -33,3 +33,4 @@ frontend/ios/Flutter/flutter_export_environment.sh
 *.log
 .DS_Store
 Thumbs.db
+frontend/pubspec.lock

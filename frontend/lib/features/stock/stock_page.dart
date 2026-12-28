@@ -1,5 +1,8 @@
+import 'dart:async';
+
 import 'package:material_ui/material_ui.dart';
 import 'package:smartstroy_frontend/app/app_theme.dart';
+import 'package:smartstroy_frontend/app/notification_audio.dart';
 import 'package:smartstroy_frontend/features/auth/auth_service.dart';
 import 'package:smartstroy_frontend/features/buyers/buyer_model.dart';
 import 'package:smartstroy_frontend/features/buyers/buyers_service.dart';
@@ -76,6 +79,7 @@ class _StockPageState extends State<StockPage> {
 
   late final _service = StockService(widget.authService);
   late final _buyersService = BuyersService(widget.authService);
+  final _notificationAudio = NotificationAudio();
   final _itemsHorizontalScrollController = ScrollController();
   final _shipmentNameFilterController = TextEditingController();
   final _shipmentUnpFilterController = TextEditingController();
@@ -94,6 +98,8 @@ class _StockPageState extends State<StockPage> {
   String _shipmentWarehouseFilter = '';
   String _shipmentStorekeeperFilter = '';
   final Set<String> _expandedShipmentIds = {};
+  OverlayEntry? _shipmentStatusNotification;
+  Timer? _shipmentStatusNotificationTimer;
 
   bool get _canCreateShipment =>
       (widget.canOperate || widget.canManageShipments) &&
@@ -167,11 +173,103 @@ class _StockPageState extends State<StockPage> {
 
   @override
   void dispose() {
+    _removeShipmentStatusNotification();
+    unawaited(_notificationAudio.dispose());
     _itemsHorizontalScrollController.dispose();
     _shipmentNameFilterController.dispose();
     _shipmentUnpFilterController.dispose();
     _shipmentDocumentFilterController.dispose();
     super.dispose();
+  }
+
+  void _removeShipmentStatusNotification() {
+    _shipmentStatusNotificationTimer?.cancel();
+    _shipmentStatusNotificationTimer = null;
+    final notification = _shipmentStatusNotification;
+    _shipmentStatusNotification = null;
+    notification?.remove();
+    notification?.dispose();
+  }
+
+  void _showShipmentStatusNotification({
+    required String title,
+    required String message,
+    required Color color,
+  }) {
+    _removeShipmentStatusNotification();
+    unawaited(_notificationAudio.play());
+    final screenWidth = MediaQuery.sizeOf(context).width;
+    final notification = OverlayEntry(
+      builder: (context) => Positioned(
+        right: 20,
+        bottom: 20,
+        child: SafeArea(
+          child: ConstrainedBox(
+            constraints: BoxConstraints(
+              maxWidth: screenWidth > 460 ? 420 : screenWidth - 40,
+            ),
+            child: Material(
+              key: const ValueKey('shipment-status-notification'),
+              color: Colors.white,
+              elevation: 14,
+              shadowColor: color.withAlpha(70),
+              shape: RoundedRectangleBorder(
+                borderRadius: BorderRadius.circular(18),
+                side: BorderSide(color: color.withAlpha(80)),
+              ),
+              child: Padding(
+                padding: const EdgeInsets.fromLTRB(16, 14, 8, 14),
+                child: Row(
+                  children: [
+                    Container(
+                      width: 42,
+                      height: 42,
+                      decoration: BoxDecoration(
+                        color: color.withAlpha(28),
+                        shape: BoxShape.circle,
+                      ),
+                      child: Icon(Icons.mark_chat_unread_rounded, color: color),
+                    ),
+                    const SizedBox(width: 12),
+                    Expanded(
+                      child: Semantics(
+                        liveRegion: true,
+                        child: Column(
+                          crossAxisAlignment: CrossAxisAlignment.start,
+                          mainAxisSize: MainAxisSize.min,
+                          children: [
+                            Text(
+                              title,
+                              style: const TextStyle(
+                                fontWeight: FontWeight.w700,
+                              ),
+                            ),
+                            const SizedBox(height: 3),
+                            Text(message),
+                          ],
+                        ),
+                      ),
+                    ),
+                    IconButton(
+                      tooltip: 'Закрыть уведомление',
+                      visualDensity: VisualDensity.compact,
+                      onPressed: _removeShipmentStatusNotification,
+                      icon: const Icon(Icons.close, size: 18),
+                    ),
+                  ],
+                ),
+              ),
+            ),
+          ),
+        ),
+      ),
+    );
+    _shipmentStatusNotification = notification;
+    Overlay.of(context).insert(notification);
+    _shipmentStatusNotificationTimer = Timer(
+      const Duration(seconds: 8),
+      _removeShipmentStatusNotification,
+    );
   }
 
   Future<void> _load() async {
@@ -3094,14 +3192,17 @@ class _StockPageState extends State<StockPage> {
     if (saved != true) return;
     await _load();
     if (!mounted) return;
-    ScaffoldMessenger.of(context).showSnackBar(
-      SnackBar(
-        content: Text(
-          completedAction == 'REQUEST_CORRECTION'
-              ? 'Запрос корректировки отправлен бухгалтеру'
-              : 'Отгрузка подтверждена',
-        ),
-      ),
+    final correctionRequested = completedAction == 'REQUEST_CORRECTION';
+    _showShipmentStatusNotification(
+      title: correctionRequested
+          ? 'Запрошена корректировка'
+          : 'Отгрузка подтверждена',
+      message: correctionRequested
+          ? 'Бухгалтер увидит запрос в журнале отгрузок.'
+          : 'Статус отгрузки изменён на «Отгружено».',
+      color: correctionRequested
+          ? const Color(0xFFDC2626)
+          : const Color(0xFF16A34A),
     );
   }
 

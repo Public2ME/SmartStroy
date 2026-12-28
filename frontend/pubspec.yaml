@@ -7,6 +7,7 @@ environment:
   sdk: ^3.14.3
 
 dependencies:
+  audioplayers: ^6.8.1
   file_picker: ^13.6.3
   flutter:
     sdk: flutter
@@ -22,3 +23,5 @@ dev_dependencies:
 
 flutter:
   uses-material-design: true
+  assets:
+    - assets/sounds/shipment_notification.wav

@@ -562,12 +562,12 @@ void main() {
 
     await tester.tap(railIcon(Icons.local_shipping_outlined));
     await tester.pumpAndSettle();
-    expect(shipmentRequests, 1);
+    expect(shipmentRequests, 2);
     expect(find.textContaining('ООО Строй'), findsOneWidget);
     expect(find.text('Позиции отгрузки'), findsNothing);
     await tester.tap(railIcon(Icons.local_shipping));
     await tester.pumpAndSettle();
-    expect(shipmentRequests, 2);
+    expect(shipmentRequests, 3);
     await tester.tap(find.byTooltip('Показать детали отгрузки'));
     await tester.pumpAndSettle();
     expect(find.text('Отгрузка'), findsOneWidget);
@@ -585,6 +585,209 @@ void main() {
     expect(find.text('125.00 BYN'), findsWidgets);
     expect(find.text('Способ оплаты:'), findsOneWidget);
     expect(find.text('ЕРИП'), findsWidgets);
+  });
+
+  testWidgets('notifies shipment managers when a status changes', (
+    tester,
+  ) async {
+    tester.view.devicePixelRatio = 1;
+    tester.view.physicalSize = const Size(1200, 900);
+    addTearDown(tester.view.resetDevicePixelRatio);
+    addTearDown(tester.view.resetPhysicalSize);
+    var status = 'WAITING_STOREKEEPER';
+    final authService = AuthService(
+      client: MockClient((request) async {
+        if (request.url.path == '/stock/shipments') {
+          return http.Response(
+            jsonEncode([_shipmentFixture(priced: status == 'SHIPPED')]),
+            200,
+            headers: {'content-type': 'application/json; charset=utf-8'},
+          );
+        }
+        return http.Response('[]', 200);
+      }),
+    );
+
+    await tester.pumpWidget(
+      MaterialApp(
+        home: AppShell(
+          authService: authService,
+          currentUser: const AuthUser(
+            id: 'manager-1',
+            email: 'manager@example.com',
+            fullName: 'Manager',
+            roles: [],
+            permissions: {'stock:read', 'stock:shipment:manage'},
+          ),
+          onLogout: () async {},
+        ),
+      ),
+    );
+    await tester.pumpAndSettle();
+
+    status = 'SHIPPED';
+    await tester.pump(const Duration(seconds: 5));
+    await tester.pumpAndSettle();
+
+    final notification = find.byKey(
+      const ValueKey('shipment-status-notification'),
+    );
+    expect(notification, findsOneWidget);
+    expect(
+      find.descendant(
+        of: notification,
+        matching: find.text('Отгрузка подтверждена'),
+      ),
+      findsOneWidget,
+    );
+    expect(
+      find.descendant(
+        of: notification,
+        matching: find.textContaining('отгрузки №15'),
+      ),
+      findsOneWidget,
+    );
+  });
+
+  testWidgets('shows pending correction requests when a manager opens app', (
+    tester,
+  ) async {
+    tester.view.devicePixelRatio = 1;
+    tester.view.physicalSize = const Size(1200, 900);
+    addTearDown(tester.view.resetDevicePixelRatio);
+    addTearDown(tester.view.resetPhysicalSize);
+    final shipment = _shipmentFixture(priced: false)
+      ..['status'] = 'CORRECTION_REQUESTED';
+    final authService = AuthService(
+      client: MockClient((request) async {
+        if (request.url.path == '/stock/shipments') {
+          return http.Response(
+            jsonEncode([shipment]),
+            200,
+            headers: {'content-type': 'application/json; charset=utf-8'},
+          );
+        }
+        return http.Response('[]', 200);
+      }),
+    );
+
+    await tester.pumpWidget(
+      MaterialApp(
+        home: AppShell(
+          authService: authService,
+          currentUser: const AuthUser(
+            id: 'manager-1',
+            email: 'manager@example.com',
+            fullName: 'Manager',
+            roles: [],
+            permissions: {'stock:read', 'stock:shipment:manage'},
+          ),
+          onLogout: () async {},
+        ),
+      ),
+    );
+    await tester.pumpAndSettle();
+
+    expect(find.text('Запрошена корректировка'), findsOneWidget);
+    expect(find.text('Отгрузка №15 ожидает обработки.'), findsOneWidget);
+  });
+
+  testWidgets('notifies the assigned storekeeper about a new shipment', (
+    tester,
+  ) async {
+    tester.view.devicePixelRatio = 1;
+    tester.view.physicalSize = const Size(1200, 900);
+    addTearDown(tester.view.resetDevicePixelRatio);
+    addTearDown(tester.view.resetPhysicalSize);
+    var shipmentCreated = false;
+    final authService = AuthService(
+      client: MockClient((request) async {
+        if (request.url.path == '/stock/shipments') {
+          return http.Response(
+            jsonEncode(
+              shipmentCreated ? [_shipmentFixture(priced: false)] : [],
+            ),
+            200,
+            headers: {'content-type': 'application/json; charset=utf-8'},
+          );
+        }
+        return http.Response('[]', 200);
+      }),
+    );
+
+    await tester.pumpWidget(
+      MaterialApp(
+        home: AppShell(
+          authService: authService,
+          currentUser: const AuthUser(
+            id: 'storekeeper-1',
+            email: 'storekeeper@example.com',
+            fullName: 'Storekeeper',
+            roles: [UserRole(code: 'STOREKEEPER', name: 'Кладовщик')],
+            permissions: {'stock:read', 'stock:operate'},
+          ),
+          onLogout: () async {},
+        ),
+      ),
+    );
+    await tester.pumpAndSettle();
+
+    shipmentCreated = true;
+    await tester.pump(const Duration(seconds: 5));
+    await tester.pumpAndSettle();
+
+    expect(find.text('Новая отгрузка'), findsOneWidget);
+    expect(find.text('Отгрузка №15 ожидает вашей сверки.'), findsOneWidget);
+  });
+
+  testWidgets('notifies storekeeper when an updated shipment returns', (
+    tester,
+  ) async {
+    tester.view.devicePixelRatio = 1;
+    tester.view.physicalSize = const Size(1200, 900);
+    addTearDown(tester.view.resetDevicePixelRatio);
+    addTearDown(tester.view.resetPhysicalSize);
+    var status = 'CORRECTION_REQUESTED';
+    final authService = AuthService(
+      client: MockClient((request) async {
+        if (request.url.path == '/stock/shipments') {
+          final shipment = _shipmentFixture(priced: false)..['status'] = status;
+          return http.Response(
+            jsonEncode([shipment]),
+            200,
+            headers: {'content-type': 'application/json; charset=utf-8'},
+          );
+        }
+        return http.Response('[]', 200);
+      }),
+    );
+
+    await tester.pumpWidget(
+      MaterialApp(
+        home: AppShell(
+          authService: authService,
+          currentUser: const AuthUser(
+            id: 'storekeeper-1',
+            email: 'storekeeper@example.com',
+            fullName: 'Storekeeper',
+            roles: [UserRole(code: 'STOREKEEPER', name: 'Кладовщик')],
+            permissions: {'stock:read', 'stock:operate'},
+          ),
+          onLogout: () async {},
+        ),
+      ),
+    );
+    await tester.pumpAndSettle();
+
+    status = 'WAITING_STOREKEEPER';
+    await tester.pump(const Duration(seconds: 5));
+    await tester.pumpAndSettle();
+
+    expect(find.text('Отгрузка скорректирована'), findsOneWidget);
+    expect(
+      find.textContaining('В отгрузке №15 появились изменения'),
+      findsOneWidget,
+    );
   });
 
   testWidgets('allows storekeepers to create and manage own shipments', (
@@ -740,6 +943,20 @@ void main() {
       expect(confirmationBody, contains('"action":"REQUEST_CORRECTION"'));
       expect(confirmationBody, contains('"actualQuantity":0.5'));
       expect(correctionRequested, isTrue);
+      final statusNotification = find.byKey(
+        const ValueKey('shipment-status-notification'),
+      );
+      expect(statusNotification, findsOneWidget);
+      expect(
+        find.descendant(
+          of: statusNotification,
+          matching: find.text('Запрошена корректировка'),
+        ),
+        findsOneWidget,
+      );
+      expect(tester.getTopRight(statusNotification).dx, greaterThan(1100));
+      await tester.tap(find.byTooltip('Закрыть уведомление'));
+      await tester.pumpAndSettle();
       await tester.tap(find.byTooltip('Показать детали отгрузки'));
       await tester.pumpAndSettle();
       expect(find.text('Запрос кладовщика на корректировку'), findsOneWidget);

@@ -124,6 +124,14 @@ class MbpService {
     await _authService.apiRequest('POST', '/stock/mbp/receipts', body: data);
   }
 
+  Future<void> updateItem(String id, Map<String, Object?> data) async {
+    await _authService.apiRequest('PATCH', '/stock/mbp/$id', body: data);
+  }
+
+  Future<void> deleteItem(String id) async {
+    await _authService.apiRequest('DELETE', '/stock/mbp/$id');
+  }
+
   Future<void> issue(Map<String, Object?> data) async {
     await _authService.apiRequest('POST', '/stock/mbp/issues', body: data);
   }

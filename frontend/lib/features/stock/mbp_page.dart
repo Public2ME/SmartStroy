@@ -5,6 +5,28 @@ import 'package:smartstroy_frontend/features/stock/mbp_service.dart';
 
 enum _MbpTab { availability, issues, movements }
 
+const _mbpUnits = <String, String>{
+  'шт.': 'штука',
+  'компл.': 'комплект',
+  'набор': 'набор',
+  'упак.': 'упаковка',
+  'коробка': 'коробка',
+  'пара': 'пара',
+  'лист': 'лист',
+  'рул.': 'рулон',
+  'мешок': 'мешок',
+  'м': 'метр',
+  'м.п.': 'погонный метр',
+  'см': 'сантиметр',
+  'м²': 'квадратный метр',
+  'м³': 'кубический метр',
+  'кг': 'килограмм',
+  'г': 'грамм',
+  'т': 'тонна',
+  'л': 'литр',
+  'мл': 'миллилитр',
+};
+
 class MbpPage extends StatefulWidget {
   const MbpPage({required this.authService, super.key});
 
@@ -67,6 +89,46 @@ class _MbpPageState extends State<MbpPage> {
     );
     if (data == null) return;
     await _run(() => _service.receive(data), 'МБП принято на учет.');
+  }
+
+  Future<void> _editItem(MbpItem item) async {
+    final data = await showDialog<Map<String, Object?>>(
+      context: context,
+      builder: (context) => _MbpEditDialog(item: item),
+    );
+    if (data == null) return;
+    await _run(
+      () => _service.updateItem(item.id, data),
+      'Позиция МБП обновлена.',
+    );
+  }
+
+  Future<void> _deleteItem(MbpItem item) async {
+    final confirmed = await showDialog<bool>(
+      context: context,
+      builder: (context) => AlertDialog(
+        title: const Text('Удалить позицию МБП?'),
+        content: const Text(
+          'Позиция исчезнет из наличия, а записи в журнале сохранятся. '
+          'Удалить можно только позицию с нулевым остатком.',
+        ),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.pop(context, false),
+            child: const Text('Отмена'),
+          ),
+          FilledButton(
+            onPressed: () => Navigator.pop(context, true),
+            child: const Text('Удалить'),
+          ),
+        ],
+      ),
+    );
+    if (confirmed != true) return;
+    await _run(
+      () => _service.deleteItem(item.id),
+      'Позиция МБП удалена из наличия.',
+    );
   }
 
   void _syncRowInputs() {
@@ -519,7 +581,8 @@ class _MbpPageState extends State<MbpPage> {
             DataColumn(label: Text('Наличие')),
             DataColumn(label: Text('Количество для списания')),
             DataColumn(label: Text('Кому списать')),
-            DataColumn(label: Text('Действие')),
+            DataColumn(label: Text('Списание')),
+            DataColumn(label: Text('Управление')),
           ],
           rows: [
             for (final item in visibleItems)
@@ -596,6 +659,29 @@ class _MbpPageState extends State<MbpPage> {
                           ? () => _issue(item)
                           : null,
                       child: const Text('Списать'),
+                    ),
+                  ),
+                  DataCell(
+                    Row(
+                      mainAxisSize: MainAxisSize.min,
+                      children: [
+                        IconButton(
+                          key: ValueKey('mbp-edit-${item.id}'),
+                          tooltip: 'Изменить позицию',
+                          onPressed: () => _editItem(item),
+                          icon: const Icon(Icons.edit_outlined),
+                        ),
+                        IconButton(
+                          key: ValueKey('mbp-delete-${item.id}'),
+                          tooltip: (double.tryParse(item.quantity) ?? 0) > 0
+                              ? 'Сначала спишите остаток'
+                              : 'Удалить позицию',
+                          onPressed: (double.tryParse(item.quantity) ?? 0) > 0
+                              ? null
+                              : () => _deleteItem(item),
+                          icon: const Icon(Icons.delete_outline),
+                        ),
+                      ],
                     ),
                   ),
                 ],
@@ -751,28 +837,6 @@ class _MbpReceiptDialog extends StatefulWidget {
 }
 
 class _MbpReceiptDialogState extends State<_MbpReceiptDialog> {
-  static const _units = <String, String>{
-    'шт.': 'штука',
-    'компл.': 'комплект',
-    'набор': 'набор',
-    'упак.': 'упаковка',
-    'коробка': 'коробка',
-    'пара': 'пара',
-    'лист': 'лист',
-    'рул.': 'рулон',
-    'мешок': 'мешок',
-    'м': 'метр',
-    'м.п.': 'погонный метр',
-    'см': 'сантиметр',
-    'м²': 'квадратный метр',
-    'м³': 'кубический метр',
-    'кг': 'килограмм',
-    'г': 'грамм',
-    'т': 'тонна',
-    'л': 'литр',
-    'мл': 'миллилитр',
-  };
-
   final _formKey = GlobalKey<FormState>();
   final _name = TextEditingController();
   final _quantity = TextEditingController();
@@ -900,7 +964,7 @@ class _MbpReceiptDialogState extends State<_MbpReceiptDialog> {
                               prefixIcon: Icon(Icons.straighten),
                             ),
                             items: [
-                              for (final entry in _units.entries)
+                              for (final entry in _mbpUnits.entries)
                                 DropdownMenuItem(
                                   value: entry.key,
                                   child: Text(
@@ -978,4 +1042,99 @@ class _MbpReceiptDialogState extends State<_MbpReceiptDialog> {
       ),
     ),
   );
+}
+
+class _MbpEditDialog extends StatefulWidget {
+  const _MbpEditDialog({required this.item});
+
+  final MbpItem item;
+
+  @override
+  State<_MbpEditDialog> createState() => _MbpEditDialogState();
+}
+
+class _MbpEditDialogState extends State<_MbpEditDialog> {
+  final _formKey = GlobalKey<FormState>();
+  late final TextEditingController _name;
+  late String _unit;
+
+  @override
+  void initState() {
+    super.initState();
+    _name = TextEditingController(text: widget.item.name);
+    _unit = widget.item.unit;
+  }
+
+  @override
+  void dispose() {
+    _name.dispose();
+    super.dispose();
+  }
+
+  void _save() {
+    if (!_formKey.currentState!.validate()) return;
+    Navigator.pop(context, <String, Object?>{
+      'name': _name.text.trim(),
+      'unit': _unit,
+    });
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final units = _mbpUnits.containsKey(_unit)
+        ? _mbpUnits
+        : {..._mbpUnits, _unit: _unit};
+    return AlertDialog(
+      title: const Text('Изменить позицию МБП'),
+      content: SizedBox(
+        width: 440,
+        child: Form(
+          key: _formKey,
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              TextFormField(
+                key: const ValueKey('mbp-edit-name'),
+                controller: _name,
+                decoration: const InputDecoration(labelText: 'Наименование'),
+                validator: (value) => value == null || value.trim().isEmpty
+                    ? 'Укажите наименование'
+                    : null,
+              ),
+              const SizedBox(height: 12),
+              DropdownButtonFormField<String>(
+                key: const ValueKey('mbp-edit-unit'),
+                initialValue: _unit,
+                isExpanded: true,
+                decoration: const InputDecoration(
+                  labelText: 'Единица измерения',
+                ),
+                items: [
+                  for (final entry in units.entries)
+                    DropdownMenuItem(
+                      value: entry.key,
+                      child: Text('${entry.key} — ${entry.value}'),
+                    ),
+                ],
+                onChanged: (value) {
+                  if (value != null) setState(() => _unit = value);
+                },
+              ),
+            ],
+          ),
+        ),
+      ),
+      actions: [
+        TextButton(
+          onPressed: () => Navigator.pop(context),
+          child: const Text('Отмена'),
+        ),
+        FilledButton(
+          key: const ValueKey('mbp-edit-save'),
+          onPressed: _save,
+          child: const Text('Сохранить'),
+        ),
+      ],
+    );
+  }
 }

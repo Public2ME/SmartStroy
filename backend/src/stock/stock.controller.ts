@@ -21,6 +21,7 @@ import {
   CreateMbpIssueDto,
 } from './dto/create-mbp-issue.dto.js';
 import { CreateMbpReceiptDto } from './dto/create-mbp-receipt.dto.js';
+import { UpdateMbpItemDto } from './dto/update-mbp-item.dto.js';
 import { CreateStockItemDto } from './dto/create-stock-item.dto.js';
 import { CreateStockIssueDto } from './dto/create-stock-issue.dto.js';
 import {
@@ -183,6 +184,21 @@ export class StockController {
   @RequireStockPermission('stock:mbp:manage')
   listMbpItems() {
     return this.stock.listMbpItems();
+  }
+
+  @Patch('mbp/:id')
+  @RequireStockPermission('stock:mbp:manage')
+  updateMbpItem(
+    @Param('id', ParseUUIDPipe) id: string,
+    @Body() body: UpdateMbpItemDto,
+  ) {
+    return this.stock.updateMbpItem(id, body);
+  }
+
+  @Delete('mbp/:id')
+  @RequireStockPermission('stock:mbp:manage')
+  removeMbpItem(@Param('id', ParseUUIDPipe) id: string) {
+    return this.stock.removeMbpItem(id);
   }
 
   @Get('mbp/employees')

@@ -166,10 +166,12 @@ model MbpItem {
   quantity    Decimal      @default(0) @db.Decimal(14, 3)
   createdAt   DateTime     @default(now())
   updatedAt   DateTime     @updatedAt
+  deletedAt   DateTime?
   receipts    MbpReceipt[]
   issues      MbpIssue[]
 
   @@index([name])
+  @@index([deletedAt])
 }
 
 model MbpReceipt {

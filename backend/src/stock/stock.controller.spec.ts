@@ -63,6 +63,8 @@ describe('StockController warehouse permissions', () => {
     'listMbpIssues',
     'listMbpMovements',
     'receiveMbp',
+    'updateMbpItem',
+    'removeMbpItem',
     'issueMbp',
     'issueMbpBatch',
   ] as const)('requires stock:mbp:manage for %s', (method) => {

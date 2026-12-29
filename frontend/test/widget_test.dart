@@ -200,6 +200,84 @@ void main() {
     });
   });
 
+  testWidgets('edits and archives an MBP position', (tester) async {
+    tester.view.physicalSize = const Size(1400, 1000);
+    tester.view.devicePixelRatio = 1;
+    addTearDown(tester.view.resetPhysicalSize);
+    addTearDown(tester.view.resetDevicePixelRatio);
+
+    var itemName = 'Перчатки';
+    var archived = false;
+    Map<String, dynamic>? update;
+    final authService = AuthService(
+      client: MockClient((request) async {
+        if (request.method == 'PATCH' &&
+            request.url.path == '/stock/mbp/mbp-zero') {
+          update = jsonDecode(request.body) as Map<String, dynamic>;
+          itemName = update!['name'] as String;
+          return http.Response('{}', 200);
+        }
+        if (request.method == 'DELETE' &&
+            request.url.path == '/stock/mbp/mbp-zero') {
+          archived = true;
+          return http.Response('{"deleted":true}', 200);
+        }
+        return http.Response(
+          jsonEncode(switch (request.url.path) {
+            '/stock/mbp' =>
+              archived
+                  ? []
+                  : [
+                      {
+                        'id': 'mbp-zero',
+                        'name': itemName,
+                        'unit': 'шт.',
+                        'quantity': '0.000',
+                      },
+                    ],
+            '/stock/mbp/employees' => [],
+            '/stock/mbp/movements' => [],
+            _ => throw StateError('Unexpected API path: ${request.url.path}'),
+          }),
+          200,
+          headers: {'content-type': 'application/json; charset=utf-8'},
+        );
+      }),
+    );
+
+    await tester.pumpWidget(
+      MaterialApp(
+        home: Scaffold(body: MbpPage(authService: authService)),
+      ),
+    );
+    await tester.pumpAndSettle();
+    final editButton = find.byKey(const ValueKey('mbp-edit-mbp-zero'));
+    await tester.ensureVisible(editButton);
+    await tester.tap(editButton);
+    await tester.pumpAndSettle();
+    await tester.enterText(
+      find.byKey(const ValueKey('mbp-edit-name')),
+      'Перчатки защитные',
+    );
+    await tester.tap(find.byKey(const ValueKey('mbp-edit-save')));
+    await tester.pumpAndSettle();
+    expect(update, {'name': 'Перчатки защитные', 'unit': 'шт.'});
+    expect(find.text('Изменить позицию МБП'), findsNothing);
+
+    final deleteButton = find.byKey(const ValueKey('mbp-delete-mbp-zero'));
+    await tester.ensureVisible(deleteButton);
+    expect(tester.widget<IconButton>(deleteButton).onPressed, isNotNull);
+    await tester.tap(deleteButton);
+    await tester.pumpAndSettle();
+    await tester.tap(find.widgetWithText(FilledButton, 'Удалить'));
+    await tester.pumpAndSettle();
+    expect(archived, isTrue);
+    expect(
+      find.text('По заданным условиям позиции МБП не найдены.'),
+      findsOneWidget,
+    );
+  });
+
   testWidgets('requires email and password before submitting', (tester) async {
     var submitted = false;
     await tester.pumpWidget(

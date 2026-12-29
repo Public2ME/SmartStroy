@@ -18,6 +18,7 @@ import {
   CreateMbpIssueDto,
 } from './dto/create-mbp-issue.dto.js';
 import { CreateMbpReceiptDto } from './dto/create-mbp-receipt.dto.js';
+import { UpdateMbpItemDto } from './dto/update-mbp-item.dto.js';
 import { CreateStockItemDto } from './dto/create-stock-item.dto.js';
 import { CreateStockIssueDto } from './dto/create-stock-issue.dto.js';
 import {
@@ -532,6 +533,7 @@ export class StockService {
 
   listMbpItems() {
     return this.prisma.mbpItem.findMany({
+      where: { deletedAt: null },
       orderBy: { name: 'asc' },
       select: {
         id: true,
@@ -540,6 +542,75 @@ export class StockService {
         quantity: true,
       },
     });
+  }
+
+  async updateMbpItem(id: string, input: UpdateMbpItemDto) {
+    if (input.name === undefined && input.unit === undefined) {
+      throw new BadRequestException('Укажите данные для изменения.');
+    }
+    const current = await this.prisma.mbpItem.findFirst({
+      where: { id, deletedAt: null },
+      include: { _count: { select: { receipts: true, issues: true } } },
+    });
+    if (!current) throw new NotFoundException('Позиция МБП не найдена.');
+
+    const name = input.name?.trim() ?? current.name;
+    const unit = input.unit?.trim() ?? current.unit;
+    if (!name || !unit) {
+      throw new BadRequestException(
+        'Укажите наименование и единицу измерения.',
+      );
+    }
+    if (
+      unit !== current.unit &&
+      (current.quantity.greaterThan(0) ||
+        current._count.receipts > 0 ||
+        current._count.issues > 0)
+    ) {
+      throw new ConflictException(
+        'Нельзя менять единицу измерения позиции с остатком или историей движений.',
+      );
+    }
+    try {
+      return await this.prisma.mbpItem.update({
+        where: { id },
+        data: { name, unit, identityKey: mbpIdentityKey(name, unit) },
+        select: { id: true, name: true, unit: true, quantity: true },
+      });
+    } catch (error) {
+      if (
+        error instanceof Prisma.PrismaClientKnownRequestError &&
+        error.code === 'P2002'
+      ) {
+        throw new ConflictException(
+          'Позиция МБП с таким наименованием и единицей уже существует.',
+        );
+      }
+      throw error;
+    }
+  }
+
+  async removeMbpItem(id: string) {
+    const result = await this.prisma.$transaction((transaction) =>
+      transaction.mbpItem.updateMany({
+        where: {
+          id,
+          deletedAt: null,
+          quantity: new Prisma.Decimal(0),
+        },
+        data: { deletedAt: new Date() },
+      }),
+    );
+    if (result.count === 1) return { deleted: true };
+
+    const item = await this.prisma.mbpItem.findFirst({
+      where: { id, deletedAt: null },
+      select: { id: true },
+    });
+    if (!item) throw new NotFoundException('Позиция МБП не найдена.');
+    throw new ConflictException(
+      'Нельзя удалить позицию МБП с ненулевым остатком. Сначала спишите остаток.',
+    );
   }
 
   listMbpEmployees() {
@@ -625,18 +696,17 @@ export class StockService {
         'Укажите наименование и единицу измерения.',
       );
     }
-    const identityKey = createHash('sha256')
-      .update(
-        `${name.toLocaleLowerCase('ru-RU')}\u0000${unit.toLocaleLowerCase('ru-RU')}`,
-      )
-      .digest('hex');
+    const identityKey = mbpIdentityKey(name, unit);
     const quantity = new Prisma.Decimal(input.quantity);
 
     return this.prisma.$transaction(async (transaction) => {
       const item = await transaction.mbpItem.upsert({
         where: { identityKey },
         create: { identityKey, name, unit, quantity },
-        update: { quantity: { increment: quantity } },
+        update: {
+          quantity: { increment: quantity },
+          deletedAt: null,
+        },
         select: { id: true, name: true, unit: true, quantity: true },
       });
       await transaction.mbpReceipt.create({
@@ -664,7 +734,7 @@ export class StockService {
       ];
       const [items, employees] = await Promise.all([
         transaction.mbpItem.findMany({
-          where: { id: { in: itemIds } },
+          where: { id: { in: itemIds }, deletedAt: null },
           select: { id: true },
         }),
         transaction.user.findMany({
@@ -694,7 +764,11 @@ export class StockService {
       for (const line of input.items) {
         const quantity = new Prisma.Decimal(line.quantity);
         const updated = await transaction.mbpItem.updateMany({
-          where: { id: line.itemId, quantity: { gte: quantity } },
+          where: {
+            id: line.itemId,
+            deletedAt: null,
+            quantity: { gte: quantity },
+          },
           data: { quantity: { decrement: quantity } },
         });
         if (updated.count !== 1) {
@@ -1783,6 +1857,14 @@ function readJsonObject(value: Prisma.JsonValue): Record<string, unknown> {
     return {};
   }
   return value;
+}
+
+function mbpIdentityKey(name: string, unit: string): string {
+  return createHash('sha256')
+    .update(
+      `${name.toLocaleLowerCase('ru-RU')}\u0000${unit.toLocaleLowerCase('ru-RU')}`,
+    )
+    .digest('hex');
 }
 
 function stockItemIdentityKey(

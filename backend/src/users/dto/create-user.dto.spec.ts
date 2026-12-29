@@ -2,7 +2,7 @@ import { validate } from 'class-validator';
 import { CreateUserDto } from './create-user.dto.js';
 
 describe('CreateUserDto', () => {
-  it.each(['STOREKEEPER', 'DRIVER'])(
+  it.each(['STOREKEEPER', 'DRIVER', 'WORKER'])(
     'accepts the %s role',
     async (roleCode) => {
       const dto = Object.assign(new CreateUserDto(), {

@@ -13,6 +13,11 @@ import {
 } from '../generated/prisma/client.js';
 import { PrismaService } from '../prisma/prisma.service.js';
 import { CreateStockCategoryDto } from './dto/create-stock-category.dto.js';
+import {
+  CreateMbpIssueBatchDto,
+  CreateMbpIssueDto,
+} from './dto/create-mbp-issue.dto.js';
+import { CreateMbpReceiptDto } from './dto/create-mbp-receipt.dto.js';
 import { CreateStockItemDto } from './dto/create-stock-item.dto.js';
 import { CreateStockIssueDto } from './dto/create-stock-issue.dto.js';
 import {
@@ -522,6 +527,201 @@ export class StockService {
       where: { deletedAt: null },
       orderBy: { name: 'asc' },
       select: { id: true, name: true },
+    });
+  }
+
+  listMbpItems() {
+    return this.prisma.mbpItem.findMany({
+      orderBy: { name: 'asc' },
+      select: {
+        id: true,
+        name: true,
+        unit: true,
+        quantity: true,
+      },
+    });
+  }
+
+  listMbpEmployees() {
+    return this.prisma.user.findMany({
+      where: {
+        deletedAt: null,
+        isActive: true,
+        roles: {
+          none: { role: { code: { in: ['SUPPLIER', 'BUYER'] } } },
+        },
+      },
+      orderBy: { fullName: 'asc' },
+      select: { id: true, fullName: true },
+    });
+  }
+
+  listMbpIssues() {
+    return this.prisma.mbpIssue.findMany({
+      orderBy: { issuedAt: 'desc' },
+      select: {
+        id: true,
+        quantity: true,
+        reason: true,
+        issuedAt: true,
+        employee: { select: { id: true, fullName: true } },
+        item: { select: { id: true, name: true, unit: true } },
+      },
+    });
+  }
+
+  async listMbpMovements() {
+    const [receipts, issues] = await Promise.all([
+      this.prisma.mbpReceipt.findMany({
+        orderBy: { receivedAt: 'desc' },
+        select: {
+          id: true,
+          quantity: true,
+          documentNumber: true,
+          receivedAt: true,
+          item: { select: { id: true, name: true, unit: true } },
+        },
+      }),
+      this.prisma.mbpIssue.findMany({
+        orderBy: { issuedAt: 'desc' },
+        select: {
+          id: true,
+          quantity: true,
+          reason: true,
+          issuedAt: true,
+          employee: { select: { id: true, fullName: true } },
+          item: { select: { id: true, name: true, unit: true } },
+        },
+      }),
+    ]);
+
+    return [
+      ...receipts.map((receipt) => ({
+        id: receipt.id,
+        type: 'RECEIPT' as const,
+        quantity: receipt.quantity,
+        note: receipt.documentNumber,
+        occurredAt: receipt.receivedAt,
+        employee: null,
+        item: receipt.item,
+      })),
+      ...issues.map((issue) => ({
+        id: issue.id,
+        type: 'ISSUE' as const,
+        quantity: issue.quantity,
+        note: issue.reason,
+        occurredAt: issue.issuedAt,
+        employee: issue.employee,
+        item: issue.item,
+      })),
+    ].sort((a, b) => b.occurredAt.getTime() - a.occurredAt.getTime());
+  }
+
+  async receiveMbp(input: CreateMbpReceiptDto, actorId: string) {
+    const name = input.name.trim();
+    const unit = input.unit.trim();
+    if (!name || !unit) {
+      throw new BadRequestException(
+        'Укажите наименование и единицу измерения.',
+      );
+    }
+    const identityKey = createHash('sha256')
+      .update(
+        `${name.toLocaleLowerCase('ru-RU')}\u0000${unit.toLocaleLowerCase('ru-RU')}`,
+      )
+      .digest('hex');
+    const quantity = new Prisma.Decimal(input.quantity);
+
+    return this.prisma.$transaction(async (transaction) => {
+      const item = await transaction.mbpItem.upsert({
+        where: { identityKey },
+        create: { identityKey, name, unit, quantity },
+        update: { quantity: { increment: quantity } },
+        select: { id: true, name: true, unit: true, quantity: true },
+      });
+      await transaction.mbpReceipt.create({
+        data: {
+          itemId: item.id,
+          quantity,
+          documentNumber: input.documentNumber?.trim() ?? '',
+          createdById: actorId,
+        },
+      });
+      return item;
+    });
+  }
+
+  async issueMbp(input: CreateMbpIssueDto, actorId: string) {
+    const [issue] = await this.issueMbpBatch({ items: [input] }, actorId);
+    return issue;
+  }
+
+  async issueMbpBatch(input: CreateMbpIssueBatchDto, actorId: string) {
+    return this.prisma.$transaction(async (transaction) => {
+      const itemIds = input.items.map((line) => line.itemId);
+      const employeeIds = [
+        ...new Set(input.items.map((line) => line.employeeUserId)),
+      ];
+      const [items, employees] = await Promise.all([
+        transaction.mbpItem.findMany({
+          where: { id: { in: itemIds } },
+          select: { id: true },
+        }),
+        transaction.user.findMany({
+          where: {
+            id: { in: employeeIds },
+            deletedAt: null,
+            isActive: true,
+            roles: {
+              none: { role: { code: { in: ['SUPPLIER', 'BUYER'] } } },
+            },
+          },
+          select: { id: true },
+        }),
+      ]);
+      const itemsById = new Set(items.map((item) => item.id));
+      const employeesById = new Set(employees.map((employee) => employee.id));
+      if (itemsById.size !== itemIds.length) {
+        throw new NotFoundException('Одна из позиций МБП не найдена.');
+      }
+      if (employeesById.size !== employeeIds.length) {
+        throw new NotFoundException(
+          'Один из сотрудников не найден или неактивен.',
+        );
+      }
+
+      const issues = [];
+      for (const line of input.items) {
+        const quantity = new Prisma.Decimal(line.quantity);
+        const updated = await transaction.mbpItem.updateMany({
+          where: { id: line.itemId, quantity: { gte: quantity } },
+          data: { quantity: { decrement: quantity } },
+        });
+        if (updated.count !== 1) {
+          throw new BadRequestException(
+            `Недостаточно остатка МБП «${line.itemId}» для списания.`,
+          );
+        }
+        issues.push(
+          await transaction.mbpIssue.create({
+            data: {
+              itemId: line.itemId,
+              employeeUserId: line.employeeUserId,
+              quantity,
+              reason: line.reason?.trim() ?? '',
+              issuedById: actorId,
+            },
+            select: {
+              id: true,
+              quantity: true,
+              issuedAt: true,
+              employee: { select: { id: true, fullName: true } },
+              item: { select: { id: true, name: true, unit: true } },
+            },
+          }),
+        );
+      }
+      return issues;
     });
   }
 

@@ -1,10 +1,4 @@
-import {
-  IsEmail,
-  IsIn,
-  IsString,
-  MaxLength,
-  MinLength,
-} from 'class-validator';
+import { IsEmail, IsIn, IsString, MaxLength, MinLength } from 'class-validator';
 
 export const assignableRoleCodes = [
   'SITE_MANAGER',
@@ -13,6 +7,7 @@ export const assignableRoleCodes = [
   'ACCOUNTANT',
   'STOREKEEPER',
   'DRIVER',
+  'WORKER',
   'SUPPLIER',
   'BUYER',
 ] as const;

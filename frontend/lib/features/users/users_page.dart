@@ -234,6 +234,7 @@ class _UserFormDialogState extends State<_UserFormDialog> {
     ('ACCOUNTANT', 'Бухгалтер'),
     ('STOREKEEPER', 'Кладовщик'),
     ('DRIVER', 'Водитель'),
+    ('WORKER', 'Рабочий'),
     ('SUPPLIER', 'Поставщик'),
     ('BUYER', 'Покупатель'),
   ];

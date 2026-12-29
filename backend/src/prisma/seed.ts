@@ -28,6 +28,7 @@ const PERMISSIONS = [
   'stock:operate',
   'stock:shipment:price',
   'stock:shipment:manage',
+  'stock:mbp:manage',
   'warehouse:manage',
   'requisition:create',
   'requisition:approve',
@@ -66,6 +67,7 @@ const ROLES: Record<string, { name: string; perms: string[] | 'all' }> = {
       'stock:operate',
       'stock:shipment:price',
       'stock:shipment:manage',
+      'stock:mbp:manage',
       'warehouse:manage',
       'requisition:create',
       'po:create',
@@ -107,6 +109,7 @@ const ROLES: Record<string, { name: string; perms: string[] | 'all' }> = {
     name: 'Водитель',
     perms: ['stock:read'],
   },
+  WORKER: { name: 'Рабочий', perms: [] },
   SUPPLIER: { name: 'Поставщик', perms: [] },
   BUYER: { name: 'Покупатель', perms: [] },
 };

@@ -37,6 +37,15 @@ describe('StockService', () => {
       delete: vi.fn(),
     },
     stockShipmentLine: { update: vi.fn() },
+    mbpItem: {
+      upsert: vi.fn(),
+      findUnique: vi.fn(),
+      findMany: vi.fn(),
+      updateMany: vi.fn(),
+    },
+    mbpReceipt: { create: vi.fn() },
+    mbpIssue: { create: vi.fn(), findMany: vi.fn() },
+    user: { findFirst: vi.fn(), findMany: vi.fn() },
   };
   const prisma = {
     buyer: { findMany: vi.fn() },
@@ -60,6 +69,9 @@ describe('StockService', () => {
       delete: vi.fn(),
     },
     stockShipment: { count: vi.fn(), findMany: vi.fn() },
+    mbpItem: { findMany: vi.fn() },
+    mbpReceipt: { findMany: vi.fn() },
+    mbpIssue: { findMany: vi.fn() },
     $transaction: vi.fn(),
   };
   const service = new StockService(prisma as unknown as PrismaService);
@@ -118,11 +130,72 @@ describe('StockService', () => {
       id: 'shipment-id',
       totalAmount: new Prisma.Decimal(23.77),
     });
+    transaction.mbpItem.upsert.mockResolvedValue({
+      id: 'mbp-item-id',
+      name: 'Круг отрезной',
+      unit: 'шт.',
+      quantity: new Prisma.Decimal(10),
+    });
+    transaction.mbpItem.findUnique.mockResolvedValue({ id: 'mbp-item-id' });
+    transaction.mbpItem.findMany.mockResolvedValue([{ id: 'mbp-item-id' }]);
+    transaction.mbpItem.updateMany.mockResolvedValue({ count: 1 });
+    transaction.mbpReceipt.create.mockResolvedValue({ id: 'mbp-receipt-id' });
+    transaction.mbpIssue.create.mockResolvedValue({ id: 'mbp-issue-id' });
+    transaction.user.findFirst.mockResolvedValue({ id: 'employee-id' });
+    transaction.user.findMany.mockResolvedValue([{ id: 'employee-id' }]);
     prisma.stockShipment.findMany.mockResolvedValue([]);
     prisma.$transaction.mockImplementation(
       async (callback: (tx: typeof transaction) => Promise<unknown>) =>
         callback(transaction),
     );
+  });
+
+  it('records an MBP receipt and increases the matching item stock', async () => {
+    const item = await service.receiveMbp(
+      {
+        name: ' Круг отрезной ',
+        unit: 'шт.',
+        quantity: 10,
+        documentNumber: ' накладная 1 ',
+      },
+      operatorId,
+    );
+
+    expect(item.id).toBe('mbp-item-id');
+    expect(transaction.mbpItem.upsert).toHaveBeenCalledWith(
+      expect.objectContaining({
+        create: expect.objectContaining({
+          name: 'Круг отрезной',
+          unit: 'шт.',
+          quantity: new Prisma.Decimal(10),
+        }),
+        update: { quantity: { increment: new Prisma.Decimal(10) } },
+      }),
+    );
+    expect(transaction.mbpReceipt.create).toHaveBeenCalledWith({
+      data: {
+        itemId: 'mbp-item-id',
+        quantity: new Prisma.Decimal(10),
+        documentNumber: 'накладная 1',
+        createdById: operatorId,
+      },
+    });
+  });
+
+  it('rejects MBP issue when stock is insufficient', async () => {
+    transaction.mbpItem.updateMany.mockResolvedValueOnce({ count: 0 });
+
+    await expect(
+      service.issueMbp(
+        {
+          itemId: 'mbp-item-id',
+          employeeUserId: 'employee-id',
+          quantity: 11,
+        },
+        operatorId,
+      ),
+    ).rejects.toBeInstanceOf(BadRequestException);
+    expect(transaction.mbpIssue.create).not.toHaveBeenCalled();
   });
 
   it('lists active users assigned the storekeeper role', async () => {
@@ -139,6 +212,73 @@ describe('StockService', () => {
       orderBy: { fullName: 'asc' },
       select: { id: true, fullName: true, phone: true },
     });
+  });
+
+  it('lists active internal employees for MBP issue forms', async () => {
+    prisma.user.findMany.mockResolvedValue([]);
+
+    await service.listMbpEmployees();
+
+    expect(prisma.user.findMany).toHaveBeenCalledWith({
+      where: {
+        deletedAt: null,
+        isActive: true,
+        roles: {
+          none: { role: { code: { in: ['SUPPLIER', 'BUYER'] } } },
+        },
+      },
+      orderBy: { fullName: 'asc' },
+      select: { id: true, fullName: true },
+    });
+  });
+
+  it('lists the MBP write-off journal with item and employee details', async () => {
+    prisma.mbpIssue.findMany.mockResolvedValue([]);
+
+    await service.listMbpIssues();
+
+    expect(prisma.mbpIssue.findMany).toHaveBeenCalledWith({
+      orderBy: { issuedAt: 'desc' },
+      select: {
+        id: true,
+        quantity: true,
+        reason: true,
+        issuedAt: true,
+        employee: { select: { id: true, fullName: true } },
+        item: { select: { id: true, name: true, unit: true } },
+      },
+    });
+  });
+
+  it('lists MBP receipts and issues together in descending date order', async () => {
+    prisma.mbpReceipt.findMany.mockResolvedValue([
+      {
+        id: 'receipt-id',
+        quantity: new Prisma.Decimal(5),
+        documentNumber: 'накладная',
+        receivedAt: new Date('2026-12-29T10:00:00Z'),
+        item: { id: 'item-id', name: 'Круг', unit: 'шт.' },
+      },
+    ]);
+    prisma.mbpIssue.findMany.mockResolvedValue([
+      {
+        id: 'issue-id',
+        quantity: new Prisma.Decimal(2),
+        reason: 'Резка',
+        issuedAt: new Date('2026-12-29T11:00:00Z'),
+        employee: { id: 'employee-id', fullName: 'Иванов Иван' },
+        item: { id: 'item-id', name: 'Круг', unit: 'шт.' },
+      },
+    ]);
+
+    const movements = await service.listMbpMovements();
+
+    expect(movements.map(({ type }) => type)).toEqual(['ISSUE', 'RECEIPT']);
+    expect(movements[0].employee).toEqual({
+      id: 'employee-id',
+      fullName: 'Иванов Иван',
+    });
+    expect(movements[1].employee).toBeNull();
   });
 
   it('lists only shipment buyer fields without bank details', async () => {

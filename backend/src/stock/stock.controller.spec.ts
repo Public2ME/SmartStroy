@@ -56,4 +56,16 @@ describe('StockController warehouse permissions', () => {
   it('requires stock:shipment:price to price shipments', () => {
     expect(permissionFor('updateShipmentPricing')).toBe('stock:shipment:price');
   });
+
+  it.each([
+    'listMbpItems',
+    'listMbpEmployees',
+    'listMbpIssues',
+    'listMbpMovements',
+    'receiveMbp',
+    'issueMbp',
+    'issueMbpBatch',
+  ] as const)('requires stock:mbp:manage for %s', (method) => {
+    expect(permissionFor(method)).toBe('stock:mbp:manage');
+  });
 });

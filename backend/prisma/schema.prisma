@@ -158,6 +158,49 @@ model StockIssue {
   @@index([warehouseId, issuedAt])
 }
 
+model MbpItem {
+  id          String       @id @default(uuid())
+  identityKey String       @unique
+  name        String       @db.VarChar(200)
+  unit        String       @db.VarChar(50)
+  quantity    Decimal      @default(0) @db.Decimal(14, 3)
+  createdAt   DateTime     @default(now())
+  updatedAt   DateTime     @updatedAt
+  receipts    MbpReceipt[]
+  issues      MbpIssue[]
+
+  @@index([name])
+}
+
+model MbpReceipt {
+  id             String   @id @default(uuid())
+  itemId         String
+  quantity       Decimal  @db.Decimal(14, 3)
+  documentNumber String   @default("") @db.VarChar(100)
+  receivedAt     DateTime @default(now())
+  createdById    String
+  item           MbpItem  @relation(fields: [itemId], references: [id], onDelete: Restrict)
+  createdBy      User     @relation("MbpReceiptCreator", fields: [createdById], references: [id], onDelete: Restrict)
+
+  @@index([itemId, receivedAt])
+}
+
+model MbpIssue {
+  id             String   @id @default(uuid())
+  itemId         String
+  employeeUserId String
+  quantity       Decimal  @db.Decimal(14, 3)
+  reason         String   @default("") @db.VarChar(200)
+  issuedAt       DateTime @default(now())
+  issuedById     String
+  item           MbpItem  @relation(fields: [itemId], references: [id], onDelete: Restrict)
+  employee       User     @relation("MbpIssueEmployee", fields: [employeeUserId], references: [id], onDelete: Restrict)
+  issuedBy       User     @relation("MbpIssueIssuer", fields: [issuedById], references: [id], onDelete: Restrict)
+
+  @@index([itemId, issuedAt])
+  @@index([employeeUserId, issuedAt])
+}
+
 model StockShipment {
   id                        String                        @id @default(uuid())
   shipmentNumber            Int                           @unique @default(autoincrement())
@@ -280,6 +323,9 @@ model User {
   supplierProfile       Supplier?        @relation("SupplierAccount")
   buyerProfile          Buyer?           @relation("BuyerAccount")
   storekeeperWarehouses StockWarehouse[]
+  mbpReceipts           MbpReceipt[]     @relation("MbpReceiptCreator")
+  mbpIssues             MbpIssue[]       @relation("MbpIssueEmployee")
+  mbpIssuesIssued       MbpIssue[]       @relation("MbpIssueIssuer")
 }
 
 model Role {

@@ -16,6 +16,11 @@ import { FileInterceptor } from '@nestjs/platform-express';
 import { JwtAuthGuard } from '../auth/jwt-auth.guard.js';
 import type { AuthenticatedRequest } from '../auth/auth.types.js';
 import { CreateStockCategoryDto } from './dto/create-stock-category.dto.js';
+import {
+  CreateMbpIssueBatchDto,
+  CreateMbpIssueDto,
+} from './dto/create-mbp-issue.dto.js';
+import { CreateMbpReceiptDto } from './dto/create-mbp-receipt.dto.js';
 import { CreateStockItemDto } from './dto/create-stock-item.dto.js';
 import { CreateStockIssueDto } from './dto/create-stock-issue.dto.js';
 import {
@@ -172,6 +177,57 @@ export class StockController {
     @Req() request: AuthenticatedRequest,
   ) {
     return this.stock.issue(body, request.user.id);
+  }
+
+  @Get('mbp')
+  @RequireStockPermission('stock:mbp:manage')
+  listMbpItems() {
+    return this.stock.listMbpItems();
+  }
+
+  @Get('mbp/employees')
+  @RequireStockPermission('stock:mbp:manage')
+  listMbpEmployees() {
+    return this.stock.listMbpEmployees();
+  }
+
+  @Get('mbp/issues')
+  @RequireStockPermission('stock:mbp:manage')
+  listMbpIssues() {
+    return this.stock.listMbpIssues();
+  }
+
+  @Get('mbp/movements')
+  @RequireStockPermission('stock:mbp:manage')
+  listMbpMovements() {
+    return this.stock.listMbpMovements();
+  }
+
+  @Post('mbp/receipts')
+  @RequireStockPermission('stock:mbp:manage')
+  receiveMbp(
+    @Body() body: CreateMbpReceiptDto,
+    @Req() request: AuthenticatedRequest,
+  ) {
+    return this.stock.receiveMbp(body, request.user.id);
+  }
+
+  @Post('mbp/issues')
+  @RequireStockPermission('stock:mbp:manage')
+  issueMbp(
+    @Body() body: CreateMbpIssueDto,
+    @Req() request: AuthenticatedRequest,
+  ) {
+    return this.stock.issueMbp(body, request.user.id);
+  }
+
+  @Post('mbp/issues/bulk')
+  @RequireStockPermission('stock:mbp:manage')
+  issueMbpBatch(
+    @Body() body: CreateMbpIssueBatchDto,
+    @Req() request: AuthenticatedRequest,
+  ) {
+    return this.stock.issueMbpBatch(body, request.user.id);
   }
 
   @Get('shipment-items')

@@ -10,8 +10,10 @@ import 'package:smartstroy_frontend/features/auth/auth_service.dart';
 import 'package:smartstroy_frontend/features/auth/login_page.dart';
 import 'package:smartstroy_frontend/features/auth/registration_page.dart';
 import 'package:smartstroy_frontend/features/buyers/buyers_page.dart';
+import 'package:smartstroy_frontend/features/dashboard/overview_page.dart';
 import 'package:smartstroy_frontend/features/public/landing_page.dart';
 import 'package:smartstroy_frontend/features/stock/stock_page.dart';
+import 'package:smartstroy_frontend/features/stock/mbp_page.dart';
 import 'package:smartstroy_frontend/features/suppliers/suppliers_page.dart';
 
 Map<String, Object?> _shipmentFixture({
@@ -49,6 +51,155 @@ Map<String, Object?> _shipmentFixture({
 };
 
 void main() {
+  testWidgets('loads MBP items and employees from decoded API lists', (
+    tester,
+  ) async {
+    final authService = AuthService(
+      client: MockClient((request) async {
+        final response = switch (request.url.path) {
+          '/stock/mbp' => [
+            {
+              'id': 'mbp-1',
+              'name': 'Круг отрезной',
+              'unit': 'шт.',
+              'quantity': '15.000',
+            },
+          ],
+          '/stock/mbp/employees' => [
+            {'id': 'employee-1', 'fullName': 'Иванов Иван'},
+          ],
+          '/stock/mbp/movements' => [
+            {
+              'id': 'issue-1',
+              'type': 'ISSUE',
+              'quantity': '2.000',
+              'note': 'Резка труб',
+              'occurredAt': '2026-12-29T08:00:00.000Z',
+              'employee': {'id': 'employee-1', 'fullName': 'Иванов Иван'},
+              'item': {'id': 'mbp-1', 'name': 'Круг отрезной', 'unit': 'шт.'},
+            },
+            {
+              'id': 'receipt-1',
+              'type': 'RECEIPT',
+              'quantity': '15.000',
+              'note': 'Накладная 12',
+              'occurredAt': '2026-12-28T08:00:00.000Z',
+              'employee': null,
+              'item': {'id': 'mbp-1', 'name': 'Круг отрезной', 'unit': 'шт.'},
+            },
+          ],
+          _ => throw StateError('Unexpected API path: ${request.url.path}'),
+        };
+        return http.Response(
+          jsonEncode(response),
+          200,
+          headers: {'content-type': 'application/json; charset=utf-8'},
+        );
+      }),
+    );
+
+    await tester.pumpWidget(
+      MaterialApp(
+        home: Scaffold(body: MbpPage(authService: authService)),
+      ),
+    );
+    await tester.pumpAndSettle();
+    expect(find.text('Принять на учет'), findsOneWidget);
+    expect(find.text('Наличие'), findsWidgets);
+    expect(find.text('Списание'), findsWidgets);
+    expect(find.text('Движения'), findsOneWidget);
+    expect(find.text('Количество для списания'), findsOneWidget);
+    expect(find.text('Круг отрезной'), findsWidgets);
+    final employeeDropdown = find.byKey(
+      const ValueKey('mbp-employee-mbp-1-null'),
+    );
+    await tester.ensureVisible(employeeDropdown);
+    await tester.tap(employeeDropdown);
+    await tester.pumpAndSettle();
+    expect(find.text('Иванов Иван'), findsOneWidget);
+    await tester.tap(find.text('Иванов Иван'));
+    await tester.pumpAndSettle();
+
+    await tester.ensureVisible(find.text('Движения'));
+    await tester.tap(find.text('Движения'));
+    await tester.pumpAndSettle();
+    expect(find.text('Поступление'), findsOneWidget);
+    expect(find.text('Резка труб'), findsOneWidget);
+    await tester.ensureVisible(find.text('Фильтры'));
+    await tester.tap(find.text('Фильтры'));
+    await tester.pumpAndSettle();
+    expect(find.text('Фильтр по позиции МБП'), findsOneWidget);
+    expect(find.text('Фильтр по получателю'), findsOneWidget);
+  });
+
+  testWidgets('dashboard opens the MBP section from its card', (tester) async {
+    var opened = false;
+    await tester.pumpWidget(
+      MaterialApp(home: OverviewPage(onOpenMbp: () => opened = true)),
+    );
+
+    await tester.tap(find.text('МБП'));
+
+    expect(opened, isTrue);
+  });
+
+  testWidgets('receives MBP with a selected unit of measure', (tester) async {
+    Map<String, dynamic>? receipt;
+    final authService = AuthService(
+      client: MockClient((request) async {
+        if (request.method == 'POST' &&
+            request.url.path == '/stock/mbp/receipts') {
+          receipt = jsonDecode(request.body) as Map<String, dynamic>;
+          return http.Response('{}', 201);
+        }
+        return http.Response(
+          jsonEncode(switch (request.url.path) {
+            '/stock/mbp' => [],
+            '/stock/mbp/employees' => [],
+            '/stock/mbp/movements' => [],
+            _ => throw StateError('Unexpected API path: ${request.url.path}'),
+          }),
+          200,
+          headers: {'content-type': 'application/json; charset=utf-8'},
+        );
+      }),
+    );
+
+    await tester.pumpWidget(
+      MaterialApp(
+        home: Scaffold(body: MbpPage(authService: authService)),
+      ),
+    );
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('Принять на учет'));
+    await tester.pumpAndSettle();
+
+    await tester.enterText(
+      find.byKey(const ValueKey('mbp-receipt-name')),
+      'Перчатки рабочие',
+    );
+    await tester.tap(find.byKey(const ValueKey('mbp-receipt-unit')));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('упак. — упаковка'));
+    await tester.enterText(
+      find.byKey(const ValueKey('mbp-receipt-quantity')),
+      '4',
+    );
+    await tester.enterText(
+      find.byKey(const ValueKey('mbp-receipt-document')),
+      'Накладная 18',
+    );
+    await tester.tap(find.byKey(const ValueKey('mbp-receipt-submit')));
+    await tester.pumpAndSettle();
+
+    expect(receipt, {
+      'name': 'Перчатки рабочие',
+      'unit': 'упак.',
+      'quantity': 4,
+      'documentNumber': 'Накладная 18',
+    });
+  });
+
   testWidgets('requires email and password before submitting', (tester) async {
     var submitted = false;
     await tester.pumpWidget(

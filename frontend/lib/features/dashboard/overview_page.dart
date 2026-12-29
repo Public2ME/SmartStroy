@@ -9,6 +9,7 @@ class OverviewPage extends StatelessWidget {
     this.onOpenBuyers,
     this.onOpenStock,
     this.onOpenShipments,
+    this.onOpenMbp,
     super.key,
   });
 
@@ -18,6 +19,7 @@ class OverviewPage extends StatelessWidget {
   final VoidCallback? onOpenBuyers;
   final VoidCallback? onOpenStock;
   final VoidCallback? onOpenShipments;
+  final VoidCallback? onOpenMbp;
 
   @override
   Widget build(BuildContext context) {
@@ -161,6 +163,13 @@ class OverviewPage extends StatelessWidget {
                       title: 'Отгрузки',
                       description: 'Оформление и журнал отгрузок',
                       onTap: onOpenShipments,
+                    ),
+                  if (onOpenMbp != null)
+                    _SectionCard(
+                      icon: Icons.inventory_2_outlined,
+                      title: 'МБП',
+                      description: 'Поступление и выдача сотрудникам',
+                      onTap: onOpenMbp,
                     ),
                 ],
               ),

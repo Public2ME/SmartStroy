@@ -21,6 +21,7 @@ const supplierSelect = {
   bankName: true,
   bankAccount: true,
   bankBic: true,
+  isActive: true,
   createdAt: true,
   updatedAt: true,
 } as const;
@@ -42,13 +43,24 @@ export class SuppliersService {
     });
   }
 
+  listArchive() {
+    return this.prisma.supplier.findMany({
+      where: { deletedAt: { not: null } },
+      orderBy: { name: 'asc' },
+      select: supplierSelect,
+    });
+  }
+
   async create(input: CreateSupplierDto) {
+    const name = input.name.trim();
+    if (!name) throw new BadRequestException('Укажите наименование поставщика.');
     try {
       return await this.prisma.supplier.create({
         data: {
-          name: input.name.trim(),
+          name,
           taxId: nullableText(input.taxId),
           registrationCountry: input.registrationCountry ?? 'RB',
+          isActive: input.isActive ?? true,
           address: nullableText(input.address),
           contactPerson: nullableText(input.contactPerson),
           email: nullableText(input.email)?.toLowerCase() ?? null,
@@ -69,6 +81,9 @@ export class SuppliersService {
     if (Object.values(input).every((value) => value === undefined)) {
       throw new BadRequestException('Укажите данные для изменения.');
     }
+    if (input.name !== undefined && !input.name.trim()) {
+      throw new BadRequestException('Укажите наименование поставщика.');
+    }
 
     await this.ensureSupplierExists(id);
     try {
@@ -82,6 +97,9 @@ export class SuppliersService {
           ...(input.registrationCountry === undefined
             ? {}
             : { registrationCountry: input.registrationCountry }),
+          ...(input.isActive === undefined
+            ? {}
+            : { isActive: input.isActive }),
           ...(input.address === undefined
             ? {}
             : { address: nullableText(input.address) }),
@@ -120,6 +138,17 @@ export class SuppliersService {
       select: { id: true },
     });
     return { deleted: true };
+  }
+
+  async restore(id: string) {
+    const result = await this.prisma.supplier.updateMany({
+      where: { id, deletedAt: { not: null } },
+      data: { deletedAt: null },
+    });
+    if (result.count !== 1) {
+      throw new NotFoundException('Поставщик в архиве не найден.');
+    }
+    return { restored: true };
   }
 
   private async ensureSupplierExists(id: string) {

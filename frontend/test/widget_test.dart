@@ -474,6 +474,21 @@ void main() {
     expect(find.text('Новая отгрузка'), findsOneWidget);
     expect(find.text('Покупатель из справочника'), findsOneWidget);
     expect(find.text('Цена за единицу, BYN'), findsOneWidget);
+    expect(find.text('Документы отгрузки'), findsOneWidget);
+    expect(find.text('Вид документа'), findsOneWidget);
+    expect(find.text('Номер документа'), findsOneWidget);
+    expect(find.text('Дата документа'), findsOneWidget);
+    expect(find.text('Добавить документ'), findsOneWidget);
+    final formScrollable = find
+        .descendant(
+          of: find.byType(AlertDialog),
+          matching: find.byType(Scrollable),
+        )
+        .first;
+    expect(
+      tester.state<ScrollableState>(formScrollable).position.maxScrollExtent,
+      0,
+    );
   });
 
   testWidgets('fills warehouse phone when selecting a storekeeper', (
@@ -649,9 +664,11 @@ void main() {
     addTearDown(tester.view.resetPhysicalSize);
     final authService = AuthService(
       client: MockClient(
-        (_) async => http.Response(
-          '[{"id":"supplier-1","name":"Supplier Co","registrationCountry":"RB",'
-          '"bankName":"Belarus Bank","bankAccount":"BY00ACCOUNT","bankBic":"BANKBY2X"}]',
+        (request) async => http.Response(
+          request.url.path == '/suppliers/archive'
+              ? '[]'
+              : '[{"id":"supplier-1","name":"Supplier Co","registrationCountry":"RB",'
+                    '"bankName":"Belarus Bank","bankAccount":"BY00ACCOUNT","bankBic":"BANKBY2X"}]',
           200,
         ),
       ),
@@ -665,14 +682,19 @@ void main() {
       ),
     );
     await tester.pumpAndSettle();
-
+    await tester.drag(find.byType(ListView), const Offset(0, -700));
+    await tester.pumpAndSettle();
     expect(find.byType(DataTable), findsNothing);
     expect(find.text('Supplier Co'), findsOneWidget);
-    expect(find.text('Страна регистрации'), findsOneWidget);
+    expect(find.text('Страна регистрации'), findsNWidgets(2));
     expect(find.text('Belarus Bank'), findsOneWidget);
     expect(find.text('BY00ACCOUNT'), findsOneWidget);
     expect(find.text('BANKBY2X'), findsOneWidget);
 
+    await tester.drag(find.byType(ListView), const Offset(0, 900));
+    await tester.pumpAndSettle();
+    await tester.ensureVisible(find.text('Добавить поставщика'));
+    await tester.pumpAndSettle();
     await tester.tap(find.text('Добавить поставщика'));
     await tester.pumpAndSettle();
     expect(find.text('Наименование банка'), findsOneWidget);
@@ -680,18 +702,114 @@ void main() {
     expect(find.text('БИК / SWIFT'), findsNWidgets(2));
   });
 
+  testWidgets('filters, opens details, and restores archived suppliers', (
+    tester,
+  ) async {
+    tester.view.physicalSize = const Size(1600, 1000);
+    tester.view.devicePixelRatio = 1;
+    addTearDown(tester.view.resetPhysicalSize);
+    addTearDown(tester.view.resetDevicePixelRatio);
+    var restored = false;
+    final suppliers = [
+      {
+        'id': 'supplier-active',
+        'name': 'Активный поставщик',
+        'registrationCountry': 'RB',
+        'isActive': true,
+        'taxId': '123',
+      },
+      {
+        'id': 'supplier-inactive',
+        'name': 'Неактивный поставщик',
+        'registrationCountry': 'RU',
+        'isActive': false,
+        'taxId': '456',
+      },
+    ];
+    final archived = [
+      {
+        'id': 'supplier-archived',
+        'name': 'Архивный поставщик',
+        'registrationCountry': 'RB',
+        'isActive': true,
+        'taxId': '789',
+      },
+    ];
+    final authService = AuthService(
+      client: MockClient((request) async {
+        if (request.url.path == '/suppliers/archive') {
+          return http.Response(
+            jsonEncode(restored ? <Object?>[] : archived),
+            200,
+            headers: {'content-type': 'application/json; charset=utf-8'},
+          );
+        }
+        if (request.url.path == '/suppliers/supplier-archived/restore') {
+          restored = true;
+          return http.Response('{"restored":true}', 200);
+        }
+        return http.Response(
+          jsonEncode(suppliers),
+          200,
+          headers: {'content-type': 'application/json; charset=utf-8'},
+        );
+      }),
+    );
+
+    await tester.pumpWidget(
+      MaterialApp(
+        home: Scaffold(
+          body: SuppliersPage(authService: authService, canWrite: true),
+        ),
+      ),
+    );
+    await tester.pumpAndSettle();
+    expect(find.text('Всего поставщиков'), findsOneWidget);
+    expect(find.text('Резиденты РБ'), findsOneWidget);
+    expect(find.text('Иностранные'), findsOneWidget);
+
+    await tester.tap(find.byKey(const ValueKey('supplier-status-filter')));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('Неактивные').last);
+    await tester.pumpAndSettle();
+    await tester.drag(find.byType(ListView), const Offset(0, -700));
+    await tester.pumpAndSettle();
+    expect(find.text('Неактивный поставщик'), findsOneWidget);
+    expect(find.text('Активный поставщик'), findsNothing);
+    await tester.tap(find.text('Неактивный поставщик'));
+    await tester.pumpAndSettle();
+    expect(find.text('Карточка поставщика'), findsOneWidget);
+    expect(find.text('456'), findsNWidgets(2));
+    await tester.tap(find.byTooltip('Закрыть'));
+    await tester.pumpAndSettle();
+
+    await tester.drag(find.byType(ListView), const Offset(0, 900));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('Архив (1)'));
+    await tester.pumpAndSettle();
+    await tester.drag(find.byType(ListView), const Offset(0, -700));
+    await tester.pumpAndSettle();
+    expect(find.text('Архивный поставщик'), findsOneWidget);
+    await tester.tap(find.byTooltip('Восстановить'));
+    await tester.pumpAndSettle();
+    expect(restored, isTrue);
+    expect(find.text('В архиве пока нет поставщиков.'), findsOneWidget);
+  });
+
   testWidgets('shows buyer bank details and bank fields in the edit form', (
     tester,
   ) async {
     tester.view.devicePixelRatio = 1;
-    tester.view.physicalSize = const Size(390, 844);
+    tester.view.physicalSize = const Size(1200, 900);
     addTearDown(tester.view.resetDevicePixelRatio);
     addTearDown(tester.view.resetPhysicalSize);
     final authService = AuthService(
       client: MockClient(
-        (_) async => http.Response(
-          '[{"id":"buyer-1","name":"Buyer Co","registrationCountry":"RB",'
-          '"bankName":"Example Bank","bankAccount":"BY00BUYER","bankBic":"BUYERBIC"}]',
+        (request) async => http.Response(
+          request.url.path == '/buyers/archive'
+              ? '[]'
+              : '[{"id":"buyer-1","name":"Buyer Co","registrationCountry":"RB",'
+                    '"bankName":"Example Bank","bankAccount":"BY00BUYER","bankBic":"BUYERBIC"}]',
           200,
         ),
       ),
@@ -705,15 +823,296 @@ void main() {
     );
     await tester.pumpAndSettle();
 
+    await tester.tap(find.text('Buyer Co'));
+    await tester.pumpAndSettle();
+    expect(find.text('Карточка покупателя'), findsOneWidget);
     expect(find.text('Example Bank'), findsOneWidget);
     expect(find.text('BY00BUYER'), findsOneWidget);
     expect(find.text('BUYERBIC'), findsOneWidget);
+    await tester.tap(find.byTooltip('Закрыть'));
+    await tester.pumpAndSettle();
 
     await tester.tap(find.text('Добавить покупателя'));
     await tester.pumpAndSettle();
     expect(find.text('Наименование банка'), findsOneWidget);
     expect(find.text('IBAN / расчетный счет'), findsOneWidget);
-    expect(find.text('БИК / SWIFT'), findsNWidgets(2));
+    expect(find.text('БИК / SWIFT'), findsOneWidget);
+  });
+
+  testWidgets('creates, edits, and deletes buyers from the directory', (
+    tester,
+  ) async {
+    tester.view.devicePixelRatio = 1;
+    tester.view.physicalSize = const Size(1900, 1000);
+    addTearDown(tester.view.resetDevicePixelRatio);
+    addTearDown(tester.view.resetPhysicalSize);
+    Map<String, dynamic>? buyer;
+    Map<String, dynamic>? createdBuyer;
+    Map<String, dynamic>? updatedBuyer;
+    var deleted = false;
+    final authService = AuthService(
+      client: MockClient((request) async {
+        if (request.url.path == '/buyers' && request.method == 'GET') {
+          return http.Response(
+            jsonEncode(buyer == null || deleted ? [] : [buyer]),
+            200,
+            headers: {'content-type': 'application/json; charset=utf-8'},
+          );
+        }
+        if (request.url.path == '/buyers/archive' && request.method == 'GET') {
+          return http.Response(
+            '[]',
+            200,
+            headers: {'content-type': 'application/json; charset=utf-8'},
+          );
+        }
+        if (request.url.path == '/buyers' && request.method == 'POST') {
+          createdBuyer = jsonDecode(request.body) as Map<String, dynamic>;
+          buyer = {'id': 'buyer-1', ...createdBuyer!};
+          return http.Response(
+            jsonEncode(buyer),
+            201,
+            headers: {'content-type': 'application/json; charset=utf-8'},
+          );
+        }
+        if (request.url.path == '/buyers/buyer-1' &&
+            request.method == 'PATCH') {
+          updatedBuyer = jsonDecode(request.body) as Map<String, dynamic>;
+          buyer = {...buyer!, ...updatedBuyer!};
+          return http.Response(
+            jsonEncode(buyer),
+            200,
+            headers: {'content-type': 'application/json; charset=utf-8'},
+          );
+        }
+        if (request.url.path == '/buyers/buyer-1' &&
+            request.method == 'DELETE') {
+          deleted = true;
+          return http.Response(
+            '{"deleted":true}',
+            200,
+            headers: {'content-type': 'application/json; charset=utf-8'},
+          );
+        }
+        throw StateError('Unexpected ${request.method} ${request.url.path}');
+      }),
+    );
+
+    await tester.pumpWidget(
+      MaterialApp(
+        home: Scaffold(
+          body: BuyersPage(authService: authService, canWrite: true),
+        ),
+      ),
+    );
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('Добавить покупателя'));
+    await tester.pumpAndSettle();
+    await tester.enterText(
+      find.byType(TextFormField).at(0),
+      'ООО Первый покупатель',
+    );
+    await tester.enterText(
+      find.byType(TextFormField).at(4),
+      'office@example.by',
+    );
+    await tester.tap(find.text('Сохранить'));
+    await tester.pumpAndSettle();
+
+    expect(createdBuyer?['name'], 'ООО Первый покупатель');
+    expect(createdBuyer?['email'], 'office@example.by');
+    expect(createdBuyer?['registrationCountry'], 'RB');
+    expect(find.text('ООО Первый покупатель'), findsOneWidget);
+
+    await tester.tap(find.byTooltip('Копировать'));
+    await tester.pumpAndSettle();
+    expect(find.text('Копирование покупателя'), findsOneWidget);
+    expect(
+      tester
+          .widget<TextFormField>(find.byType(TextFormField).at(1))
+          .controller
+          ?.text,
+      isEmpty,
+    );
+    await tester.enterText(
+      find.byType(TextFormField).at(0),
+      'ООО Копия покупателя',
+    );
+    await tester.tap(find.text('Сохранить'));
+    await tester.pumpAndSettle();
+    expect(createdBuyer?['name'], 'ООО Копия покупателя');
+    expect(createdBuyer?['taxId'], isEmpty);
+
+    await tester.tap(find.byTooltip('Редактировать'));
+    await tester.pumpAndSettle();
+    await tester.enterText(
+      find.byType(TextFormField).at(0),
+      'ООО Обновленный покупатель',
+    );
+    await tester.tap(find.text('Сохранить'));
+    await tester.pumpAndSettle();
+    expect(updatedBuyer?['name'], 'ООО Обновленный покупатель');
+    expect(find.text('ООО Обновленный покупатель'), findsOneWidget);
+
+    await tester.tap(find.byTooltip('Удалить').first);
+    await tester.pumpAndSettle();
+    await tester.tap(find.widgetWithText(FilledButton, 'Удалить'));
+    await tester.pumpAndSettle();
+    expect(deleted, isTrue);
+    expect(find.text('Список пока пуст.'), findsOneWidget);
+  });
+
+  testWidgets('filters buyer statuses, opens details, and restores archive', (
+    tester,
+  ) async {
+    tester.view.physicalSize = const Size(1900, 1000);
+    tester.view.devicePixelRatio = 1;
+    addTearDown(tester.view.resetPhysicalSize);
+    addTearDown(tester.view.resetDevicePixelRatio);
+    final activeBuyer = <String, dynamic>{
+      'id': 'buyer-active',
+      'name': 'Активный покупатель',
+      'taxId': '111',
+      'registrationCountry': 'RB',
+      'address': 'Минск',
+      'contactPerson': 'Анна',
+      'email': 'active@example.by',
+      'phone': '+375 29 1111111',
+      'bankName': 'Белбанк',
+      'bankAccount': 'BY00ACTIVE',
+      'bankBic': 'ACTIVE',
+      'isActive': true,
+    };
+    final inactiveBuyer = <String, dynamic>{
+      'id': 'buyer-inactive',
+      'name': 'Неактивный покупатель',
+      'taxId': '222',
+      'registrationCountry': 'RU',
+      'address': 'Москва',
+      'contactPerson': 'Иван',
+      'email': 'inactive@example.ru',
+      'phone': '+7 900 2222222',
+      'bankName': 'Российский банк',
+      'bankAccount': 'RU00INACTIVE',
+      'bankBic': 'INACTIVE',
+      'isActive': false,
+    };
+    final archivedBuyer = <String, dynamic>{
+      ...activeBuyer,
+      'id': 'buyer-archived',
+      'name': 'Архивный покупатель',
+    };
+    var restored = false;
+    final authService = AuthService(
+      client: MockClient((request) async {
+        if (request.method == 'GET' && request.url.path == '/buyers') {
+          return http.Response(
+            jsonEncode([
+              activeBuyer,
+              inactiveBuyer,
+              if (restored) archivedBuyer,
+            ]),
+            200,
+            headers: {'content-type': 'application/json; charset=utf-8'},
+          );
+        }
+        if (request.method == 'GET' && request.url.path == '/buyers/archive') {
+          return http.Response(
+            jsonEncode(restored ? [] : [archivedBuyer]),
+            200,
+            headers: {'content-type': 'application/json; charset=utf-8'},
+          );
+        }
+        if (request.method == 'POST' &&
+            request.url.path == '/buyers/buyer-archived/restore') {
+          restored = true;
+          return http.Response('{"restored":true}', 200);
+        }
+        throw StateError('Unexpected ${request.method} ${request.url.path}');
+      }),
+    );
+
+    await tester.pumpWidget(
+      MaterialApp(
+        home: Scaffold(
+          body: BuyersPage(authService: authService, canWrite: true),
+        ),
+      ),
+    );
+    await tester.pumpAndSettle();
+    expect(find.text('Всего покупателей'), findsOneWidget);
+    expect(find.text('Резиденты РБ'), findsOneWidget);
+    expect(find.text('Иностранные'), findsOneWidget);
+    expect(find.text('Контакты'), findsOneWidget);
+
+    await tester.tap(find.byKey(const ValueKey('buyer-status-filter')));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('Неактивные').last);
+    await tester.pumpAndSettle();
+    expect(find.text('Неактивный покупатель'), findsOneWidget);
+    expect(find.text('Активный покупатель'), findsNothing);
+
+    await tester.tap(find.text('Неактивный покупатель'));
+    await tester.pumpAndSettle();
+    expect(find.text('Карточка покупателя'), findsOneWidget);
+    expect(find.text('RU00INACTIVE'), findsOneWidget);
+    await tester.tap(find.byTooltip('Закрыть'));
+    await tester.pumpAndSettle();
+
+    await tester.tap(find.text('Архив (1)'));
+    await tester.pumpAndSettle();
+    expect(find.text('Архивный покупатель'), findsOneWidget);
+    await tester.tap(find.byTooltip('Восстановить'));
+    await tester.pumpAndSettle();
+    expect(restored, isTrue);
+    expect(find.text('В архиве пока нет покупателей.'), findsOneWidget);
+  });
+
+  testWidgets('paginates buyer rows and changes page size', (tester) async {
+    tester.view.physicalSize = const Size(1800, 1000);
+    tester.view.devicePixelRatio = 1;
+    addTearDown(tester.view.resetPhysicalSize);
+    addTearDown(tester.view.resetDevicePixelRatio);
+    final buyers = List.generate(
+      26,
+      (index) => {
+        'id': 'buyer-$index',
+        'name': 'Покупатель $index',
+        'registrationCountry': index.isEven ? 'RB' : 'RU',
+        'isActive': true,
+      },
+    );
+    final authService = AuthService(
+      client: MockClient((request) async {
+        final response = request.url.path == '/buyers' ? buyers : <Object?>[];
+        return http.Response(
+          jsonEncode(response),
+          200,
+          headers: {'content-type': 'application/json; charset=utf-8'},
+        );
+      }),
+    );
+
+    await tester.pumpWidget(
+      MaterialApp(
+        home: Scaffold(
+          body: BuyersPage(authService: authService, canWrite: false),
+        ),
+      ),
+    );
+    await tester.pumpAndSettle();
+    expect(find.text('1–25 из 26'), findsOneWidget);
+    final pageSize = find.byKey(const ValueKey('buyer-page-size'));
+    await tester.drag(find.byType(ListView), const Offset(0, -700));
+    await tester.pumpAndSettle();
+    await tester.tap(pageSize);
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('10').last);
+    await tester.pumpAndSettle();
+    expect(find.text('1–10 из 26'), findsOneWidget);
+    await tester.tap(find.byTooltip('Следующая страница'));
+    await tester.pumpAndSettle();
+    expect(find.text('11–20 из 26'), findsOneWidget);
   });
 
   testWidgets('loads inventory and shipments when switching between pages', (
@@ -1105,6 +1504,7 @@ void main() {
     expect(paymentField.initialValue, 'CASH');
     final cashlessMatches = find.text('Безнал').evaluate().length;
     final eripMatches = find.text('ЕРИП').evaluate().length;
+    await tester.ensureVisible(paymentDropdown);
     await tester.tap(paymentDropdown);
     await tester.pumpAndSettle();
     expect(find.text('Безнал'), findsNWidgets(cashlessMatches));
@@ -1273,6 +1673,7 @@ void main() {
       of: find.text('Способ оплаты'),
       matching: find.byType(DropdownButtonFormField<String>),
     );
+    await tester.ensureVisible(paymentDropdown);
     await tester.tap(paymentDropdown);
     await tester.pumpAndSettle();
 

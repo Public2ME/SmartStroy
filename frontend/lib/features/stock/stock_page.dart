@@ -8,6 +8,11 @@ import 'package:smartstroy_frontend/features/buyers/buyer_model.dart';
 import 'package:smartstroy_frontend/features/buyers/buyers_service.dart';
 import 'package:smartstroy_frontend/features/stock/stock_models.dart';
 import 'package:smartstroy_frontend/features/stock/stock_service.dart';
+import 'package:smartstroy_frontend/features/stock/shipment_ttn_template.dart';
+
+import 'shipment_print_unsupported.dart'
+    if (dart.library.html) 'shipment_print_web.dart'
+    as shipment_print;
 
 class StockPage extends StatefulWidget {
   const StockPage({
@@ -805,36 +810,40 @@ class _StockPageState extends State<StockPage> {
       (double.tryParse(item.quantity) ?? 0) <= 0 &&
       (_isAssignedStorekeeper ? item.canManage : item.balanceCount == 0);
 
-  Widget _responsiveFormFields(List<Widget> fields, {int desktopColumns = 2}) =>
-      LayoutBuilder(
-        builder: (context, constraints) {
-          final columns = constraints.maxWidth >= 600 ? desktopColumns : 1;
-          final spacing = 12.0;
-          final fieldWidth = columns == 1
-              ? constraints.maxWidth
-              : (constraints.maxWidth - spacing * (columns - 1)) / columns;
-          return Padding(
-            padding: const EdgeInsets.only(bottom: 8),
-            child: Wrap(
-              spacing: spacing,
-              runSpacing: 10,
-              children: [
-                for (final field in fields)
-                  SizedBox(width: fieldWidth, child: field),
-              ],
-            ),
-          );
-        },
+  Widget _responsiveFormFields(
+    List<Widget> fields, {
+    int desktopColumns = 2,
+    bool compact = false,
+  }) => LayoutBuilder(
+    builder: (context, constraints) {
+      final columns = constraints.maxWidth >= 600 ? desktopColumns : 1;
+      final spacing = compact ? 8.0 : 12.0;
+      final fieldWidth = columns == 1
+          ? constraints.maxWidth
+          : (constraints.maxWidth - spacing * (columns - 1)) / columns;
+      return Padding(
+        padding: EdgeInsets.only(bottom: compact ? 4 : 8),
+        child: Wrap(
+          spacing: spacing,
+          runSpacing: compact ? 6 : 10,
+          children: [
+            for (final field in fields)
+              SizedBox(width: fieldWidth, child: field),
+          ],
+        ),
       );
+    },
+  );
 
   Widget _formSectionHeader(
     String title,
     IconData icon, {
     Color accent = AppColors.amber500,
+    bool compact = false,
   }) => Container(
     width: double.infinity,
-    margin: const EdgeInsets.only(top: 14, bottom: 8),
-    padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 10),
+    margin: EdgeInsets.only(top: compact ? 8 : 14, bottom: compact ? 4 : 8),
+    padding: EdgeInsets.symmetric(horizontal: 12, vertical: compact ? 6 : 10),
     decoration: BoxDecoration(
       color: AppColors.slate100,
       borderRadius: BorderRadius.circular(8),
@@ -873,7 +882,7 @@ class _StockPageState extends State<StockPage> {
     ],
   );
 
-  Widget _stockFormDialog(Widget dialog) {
+  Widget _stockFormDialog(Widget dialog, {bool compact = false}) {
     final theme = Theme.of(context);
     const labelStyle = TextStyle(
       color: Color(0xFF78350F),
@@ -885,6 +894,10 @@ class _StockPageState extends State<StockPage> {
         inputDecorationTheme: theme.inputDecorationTheme.copyWith(
           labelStyle: labelStyle,
           floatingLabelStyle: labelStyle,
+          isDense: compact ? true : null,
+          contentPadding: compact
+              ? const EdgeInsets.symmetric(horizontal: 12, vertical: 8)
+              : null,
         ),
       ),
       child: dialog,
@@ -1116,6 +1129,7 @@ class _StockPageState extends State<StockPage> {
         return false;
       }
       if (documentFilter.isNotEmpty &&
+          !shipment.ttnNumber.toLowerCase().contains(documentFilter) &&
           !shipment.documents.any(
             (document) =>
                 document.number.toLowerCase().contains(documentFilter),
@@ -1387,7 +1401,10 @@ class _StockPageState extends State<StockPage> {
     final carrierSummary = [
       if (shipment.vehicleNumber.isNotEmpty) shipment.vehicleNumber,
       if (shipment.driverName.isNotEmpty) shipment.driverName,
-      if (firstWaybill != null) 'ТТН ${firstWaybill.number}',
+      if (shipment.ttnNumber.isNotEmpty)
+        'ТТН ${shipment.ttnNumber}'
+      else if (firstWaybill != null)
+        'ТТН ${firstWaybill.number}',
     ].join(' · ');
 
     Widget cell(String label, String value, {Color? color}) => Column(
@@ -1423,6 +1440,13 @@ class _StockPageState extends State<StockPage> {
         mainAxisAlignment: MainAxisAlignment.end,
         mainAxisSize: MainAxisSize.min,
         children: [
+          if (_canSeeShipmentPrices(shipment))
+            IconButton(
+              tooltip: 'Печать ТТН-1 (проект)',
+              visualDensity: VisualDensity.compact,
+              onPressed: () => _printShipmentTtn(shipment),
+              icon: const Icon(Icons.print_outlined, color: Color(0xFF475569)),
+            ),
           if (_canEditShipment(shipment))
             IconButton(
               tooltip: 'Изменить отгрузку',
@@ -1544,7 +1568,7 @@ class _StockPageState extends State<StockPage> {
                     Expanded(flex: 2, child: totalCell),
                     Expanded(flex: 2, child: paymentCell),
                     Expanded(flex: 3, child: linesCell),
-                    SizedBox(width: 132, child: actions),
+                    SizedBox(width: 192, child: actions),
                   ],
                 );
               }
@@ -1679,6 +1703,15 @@ class _StockPageState extends State<StockPage> {
           color: const Color(0xFF166534),
           emphasize: true,
         ),
+        if (shipment.ttnNumber.isNotEmpty) ...[
+          const SizedBox(height: 7),
+          _shipmentInfoChip(
+            Icons.receipt_long_outlined,
+            'ТТН № ${shipment.ttnNumber}',
+            color: const Color(0xFF166534),
+            emphasize: true,
+          ),
+        ],
         for (final document in shipment.documents.where(
           (document) => document.type == 'WAYBILL',
         )) ...[
@@ -1691,9 +1724,10 @@ class _StockPageState extends State<StockPage> {
             emphasize: true,
           ),
         ],
-        if (!shipment.documents.any(
-          (document) => document.type == 'WAYBILL',
-        )) ...[
+        if (shipment.ttnNumber.isEmpty &&
+            !shipment.documents.any(
+              (document) => document.type == 'WAYBILL',
+            )) ...[
           const SizedBox(height: 7),
           _shipmentInfoChip(
             Icons.receipt_long_outlined,
@@ -1853,7 +1887,8 @@ class _StockPageState extends State<StockPage> {
                   visualDensity: VisualDensity.compact,
                   avatar: const Icon(Icons.description_outlined, size: 16),
                   label: Text(
-                    '${_shipmentDocumentTypes[document.type] ?? document.type} № ${document.number}',
+                    '${_shipmentDocumentTypes[document.type] ?? document.type} № ${document.number}'
+                    '${document.documentDate.isEmpty ? '' : ' · ${_shipmentDate(document.documentDate)}'}',
                   ),
                 ),
             ],
@@ -2043,6 +2078,56 @@ class _StockPageState extends State<StockPage> {
 
   String _shipmentDate(String value) =>
       value.length > 10 ? value.substring(0, 10) : value;
+
+  Future<void> _printShipmentTtn(StockShipmentRecord shipment) async {
+    final details = await showDialog<ShipmentTtnDraftDetails>(
+      context: context,
+      builder: (context) => _ShipmentTtnDraftDialog(shipment: shipment),
+    );
+    if (details == null) return;
+
+    try {
+      await _service.updateShipmentTtnDetails(shipment.id, {
+        'ttnNumber': details.number,
+        'ttnShipperName': details.shipperName,
+        'ttnShipperTaxId': details.shipperTaxId,
+        'ttnShipperAddress': details.shipperAddress,
+        'ttnPayerName': details.payerName,
+        'ttnPayerAddress': details.payerAddress,
+        'ttnCarrierName': details.carrierName,
+        'ttnCarrierTaxId': details.carrierTaxId,
+        'ttnCarrierAddress': details.carrierAddress,
+        'ttnLoadingPoint': details.loadingPoint,
+        'ttnUnloadingPoint': details.unloadingPoint,
+        'vehicleNumber': details.vehicleNumber,
+        'driverName': details.driverName,
+        'ttnTrailerNumber': details.trailerNumber,
+        'ttnTripSheetNumber': details.tripSheetNumber,
+        'ttnBasis': details.basis,
+        'ttnPackageCount': int.parse(details.packageCount),
+        'ttnGrossWeight': double.parse(
+          details.grossWeight.replaceAll(',', '.'),
+        ),
+        'ttnVatAmount': details.vatAmount.isEmpty
+            ? null
+            : double.parse(details.vatAmount.replaceAll(',', '.')),
+      });
+      await _load();
+      if (!mounted) return;
+      shipment_print.openPrintDocument(
+        buildShipmentTtnDraftHtml(
+          shipment: shipment,
+          details: details,
+          includePrices: _canSeeShipmentPrices(shipment),
+        ),
+      );
+    } catch (error) {
+      if (!mounted) return;
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(content: Text('Не удалось открыть печать ТТН-1: $error')),
+      );
+    }
+  }
 
   Widget _shipmentSummaryChip(
     IconData icon,
@@ -2319,6 +2404,10 @@ class _StockPageState extends State<StockPage> {
           final availableItems = items
               .where((item) => item.availableAt(warehouseId) > 0)
               .toList();
+          final formWidth = (MediaQuery.sizeOf(context).width - 48).clamp(
+            280.0,
+            1120.0,
+          );
           return _stockFormDialog(
             AlertDialog(
               constraints: const BoxConstraints(maxWidth: 1120),
@@ -2327,7 +2416,7 @@ class _StockPageState extends State<StockPage> {
                 Icons.local_shipping_outlined,
               ),
               content: SizedBox(
-                width: 1120,
+                width: formWidth,
                 child: Form(
                   key: formKey,
                   child: SingleChildScrollView(
@@ -2338,86 +2427,88 @@ class _StockPageState extends State<StockPage> {
                           'Получатель',
                           Icons.person_outline,
                           accent: Colors.blue.shade700,
+                          compact: true,
                         ),
-                        _responsiveFormFields([
-                          InkWell(
-                            onTap: () async {
-                              final picked = await showDatePicker(
-                                context: context,
-                                initialDate: shipmentDate,
-                                firstDate: DateTime(2000),
-                                lastDate: DateTime(2100),
-                              );
-                              if (picked != null) {
-                                setDialogState(() => shipmentDate = picked);
-                              }
-                            },
-                            child: InputDecorator(
-                              decoration: const InputDecoration(
-                                labelText: 'Дата отгрузки',
-                              ),
-                              child: Align(
-                                alignment: Alignment.centerLeft,
-                                child: Text(_dateOnly(shipmentDate)),
-                              ),
-                            ),
-                          ),
-                          DropdownButtonFormField<String>(
-                            key: ValueKey(selectedBuyerOption),
-                            initialValue: selectedBuyerOption,
-                            decoration: const InputDecoration(
-                              labelText: 'Покупатель из справочника',
-                            ),
-                            validator: (value) => value == null
-                                ? 'Выберите покупателя или добавьте нового.'
-                                : null,
-                            items: [
-                              for (final buyer in buyers)
-                                DropdownMenuItem(
-                                  value: buyer.id,
-                                  child: Text(
-                                    buyer.taxId.isNotEmpty
-                                        ? '${buyer.name} · УНП ${buyer.taxId}'
-                                        : buyer.name,
-                                    overflow: TextOverflow.ellipsis,
-                                  ),
-                                ),
-                              if (widget.canWriteBuyers)
-                                const DropdownMenuItem(
-                                  value: _newBuyerOption,
-                                  child: Text('+ Добавить нового покупателя'),
-                                ),
-                            ],
-                            onChanged: (value) {
-                              if (value == null) return;
-                              setDialogState(() {
-                                selectedBuyerOption = value;
-                                creatingNewBuyer = value == _newBuyerOption;
-                                selectedBuyer = creatingNewBuyer
-                                    ? null
-                                    : buyers.firstWhere(
-                                        (buyer) => buyer.id == value,
-                                      );
-                                counterpartyName.text =
-                                    selectedBuyer?.name ?? '';
-                                counterpartyUnp.text =
-                                    selectedBuyer?.taxId ?? '';
-                                counterpartyAddress.text =
-                                    selectedBuyer?.address ?? '';
-                                counterpartyPhone.text =
-                                    selectedBuyer?.phone ?? '';
-                                buyerCountry =
-                                    selectedBuyer?.registrationCountry ?? 'RB';
-                                buyerEmail.text = selectedBuyer?.email ?? '';
-                                contactPerson.text =
-                                    selectedBuyer?.contactPerson ?? '';
-                              });
-                            },
-                          ),
-                        ], desktopColumns: 2),
                         _responsiveFormFields(
                           [
+                            InkWell(
+                              onTap: () async {
+                                final picked = await showDatePicker(
+                                  context: context,
+                                  initialDate: shipmentDate,
+                                  firstDate: DateTime(2000),
+                                  lastDate: DateTime(2100),
+                                );
+                                if (picked != null) {
+                                  setDialogState(() => shipmentDate = picked);
+                                }
+                              },
+                              child: InputDecorator(
+                                decoration: const InputDecoration(
+                                  labelText: 'Дата отгрузки',
+                                ),
+                                child: Align(
+                                  alignment: Alignment.centerLeft,
+                                  child: Text(_dateOnly(shipmentDate)),
+                                ),
+                              ),
+                            ),
                             DropdownButtonFormField<String>(
+                              key: ValueKey(selectedBuyerOption),
+                              isExpanded: true,
+                              initialValue: selectedBuyerOption,
+                              decoration: const InputDecoration(
+                                labelText: 'Покупатель из справочника',
+                              ),
+                              validator: (value) => value == null
+                                  ? 'Выберите покупателя или добавьте нового.'
+                                  : null,
+                              items: [
+                                for (final buyer in buyers)
+                                  DropdownMenuItem(
+                                    value: buyer.id,
+                                    child: Text(
+                                      buyer.taxId.isNotEmpty
+                                          ? '${buyer.name} · УНП ${buyer.taxId}'
+                                          : buyer.name,
+                                      overflow: TextOverflow.ellipsis,
+                                    ),
+                                  ),
+                                if (widget.canWriteBuyers)
+                                  const DropdownMenuItem(
+                                    value: _newBuyerOption,
+                                    child: Text('+ Добавить нового покупателя'),
+                                  ),
+                              ],
+                              onChanged: (value) {
+                                if (value == null) return;
+                                setDialogState(() {
+                                  selectedBuyerOption = value;
+                                  creatingNewBuyer = value == _newBuyerOption;
+                                  selectedBuyer = creatingNewBuyer
+                                      ? null
+                                      : buyers.firstWhere(
+                                          (buyer) => buyer.id == value,
+                                        );
+                                  counterpartyName.text =
+                                      selectedBuyer?.name ?? '';
+                                  counterpartyUnp.text =
+                                      selectedBuyer?.taxId ?? '';
+                                  counterpartyAddress.text =
+                                      selectedBuyer?.address ?? '';
+                                  counterpartyPhone.text =
+                                      selectedBuyer?.phone ?? '';
+                                  buyerCountry =
+                                      selectedBuyer?.registrationCountry ??
+                                      'RB';
+                                  buyerEmail.text = selectedBuyer?.email ?? '';
+                                  contactPerson.text =
+                                      selectedBuyer?.contactPerson ?? '';
+                                });
+                              },
+                            ),
+                            DropdownButtonFormField<String>(
+                              isExpanded: true,
                               initialValue: counterpartyType,
                               decoration: const InputDecoration(
                                 labelText: 'Тип получателя',
@@ -2454,119 +2545,122 @@ class _StockPageState extends State<StockPage> {
                                 ),
                                 validator: _requiredValidator,
                               ),
-                          ],
-                          desktopColumns: counterpartyType == 'INDIVIDUAL'
-                              ? 2
-                              : 3,
-                        ),
-                        _responsiveFormFields([
-                          TextFormField(
-                            controller: counterpartyAddress,
-                            readOnly: !creatingNewBuyer,
-                            decoration: const InputDecoration(
-                              labelText: 'Адрес получателя',
-                            ),
-                          ),
-                          TextFormField(
-                            controller: counterpartyPhone,
-                            readOnly: !creatingNewBuyer,
-                            keyboardType: TextInputType.phone,
-                            decoration: const InputDecoration(
-                              labelText: 'Телефон получателя',
-                            ),
-                          ),
-                          TextFormField(
-                            controller: contactPerson,
-                            readOnly: !creatingNewBuyer,
-                            decoration: const InputDecoration(
-                              labelText: 'Контактное лицо',
-                            ),
-                          ),
-                        ], desktopColumns: 3),
-                        if (creatingNewBuyer)
-                          _responsiveFormFields([
-                            DropdownButtonFormField<String>(
-                              initialValue: buyerCountry,
+                            TextFormField(
+                              controller: counterpartyAddress,
+                              readOnly: !creatingNewBuyer,
                               decoration: const InputDecoration(
-                                labelText: 'Страна регистрации',
+                                labelText: 'Адрес получателя',
                               ),
-                              items: const [
-                                DropdownMenuItem(
-                                  value: 'RB',
-                                  child: Text('РБ'),
-                                ),
-                                DropdownMenuItem(
-                                  value: 'RU',
-                                  child: Text('РФ'),
-                                ),
-                              ],
-                              onChanged: (value) {
-                                if (value != null) {
-                                  setDialogState(() => buyerCountry = value);
-                                }
-                              },
                             ),
                             TextFormField(
-                              controller: buyerEmail,
-                              keyboardType: TextInputType.emailAddress,
+                              controller: counterpartyPhone,
+                              readOnly: !creatingNewBuyer,
+                              keyboardType: TextInputType.phone,
                               decoration: const InputDecoration(
-                                labelText: 'Электронная почта',
+                                labelText: 'Телефон получателя',
                               ),
                             ),
-                          ], desktopColumns: 2),
+                            TextFormField(
+                              controller: contactPerson,
+                              readOnly: !creatingNewBuyer,
+                              decoration: const InputDecoration(
+                                labelText: 'Контактное лицо',
+                              ),
+                            ),
+                            if (creatingNewBuyer) ...[
+                              DropdownButtonFormField<String>(
+                                isExpanded: true,
+                                initialValue: buyerCountry,
+                                decoration: const InputDecoration(
+                                  labelText: 'Страна регистрации',
+                                ),
+                                items: const [
+                                  DropdownMenuItem(
+                                    value: 'RB',
+                                    child: Text('РБ'),
+                                  ),
+                                  DropdownMenuItem(
+                                    value: 'RU',
+                                    child: Text('РФ'),
+                                  ),
+                                ],
+                                onChanged: (value) {
+                                  if (value != null) {
+                                    setDialogState(() => buyerCountry = value);
+                                  }
+                                },
+                              ),
+                              TextFormField(
+                                controller: buyerEmail,
+                                keyboardType: TextInputType.emailAddress,
+                                decoration: const InputDecoration(
+                                  labelText: 'Электронная почта',
+                                ),
+                              ),
+                            ],
+                          ],
+                          desktopColumns: 4,
+                          compact: true,
+                        ),
                         _formSectionHeader(
                           'Склад и перевозка',
                           Icons.local_shipping_outlined,
                           accent: Colors.teal.shade700,
+                          compact: true,
                         ),
-                        _responsiveFormFields([
-                          DropdownButtonFormField<String>(
-                            initialValue: warehouseId,
-                            decoration: const InputDecoration(
-                              labelText: 'Склад отгрузки',
-                            ),
-                            items: [
-                              for (final warehouse in warehouses)
-                                DropdownMenuItem(
-                                  value: warehouse.id,
-                                  child: Text(
-                                    '№ ${warehouse.number} — ${warehouse.address}',
-                                    overflow: TextOverflow.ellipsis,
+                        _responsiveFormFields(
+                          [
+                            DropdownButtonFormField<String>(
+                              isExpanded: true,
+                              initialValue: warehouseId,
+                              decoration: const InputDecoration(
+                                labelText: 'Склад отгрузки',
+                              ),
+                              items: [
+                                for (final warehouse in warehouses)
+                                  DropdownMenuItem(
+                                    value: warehouse.id,
+                                    child: Text(
+                                      '№ ${warehouse.number} — ${warehouse.address}',
+                                      overflow: TextOverflow.ellipsis,
+                                    ),
                                   ),
-                                ),
-                            ],
-                            onChanged: (value) {
-                              if (value == null) return;
-                              setDialogState(() {
-                                warehouseId = value;
-                                final available = items
-                                    .where(
-                                      (item) => item.availableAt(value) > 0,
-                                    )
-                                    .toList();
-                                for (final line in lines) {
-                                  if (!available.any(
-                                    (item) => item.id == line.itemId,
-                                  )) {
-                                    line.itemId = available.firstOrNull?.id;
+                              ],
+                              onChanged: (value) {
+                                if (value == null) return;
+                                setDialogState(() {
+                                  warehouseId = value;
+                                  final available = items
+                                      .where(
+                                        (item) => item.availableAt(value) > 0,
+                                      )
+                                      .toList();
+                                  for (final line in lines) {
+                                    if (!available.any(
+                                      (item) => item.id == line.itemId,
+                                    )) {
+                                      line.itemId = available.firstOrNull?.id;
+                                    }
                                   }
-                                }
-                              });
-                            },
-                          ),
-                          TextFormField(
-                            controller: vehicleNumber,
-                            decoration: const InputDecoration(
-                              labelText: 'Государственный номер автомобиля',
+                                });
+                              },
                             ),
-                          ),
-                          TextFormField(
-                            controller: driverName,
-                            decoration: const InputDecoration(
-                              labelText: 'ФИО водителя',
+                            TextFormField(
+                              controller: vehicleNumber,
+                              decoration: const InputDecoration(
+                                labelText: 'Государственный номер автомобиля',
+                              ),
                             ),
-                          ),
-                        ], desktopColumns: 3),
+                            TextFormField(
+                              controller: driverName,
+                              decoration: const InputDecoration(
+                                labelText: 'ФИО водителя',
+                              ),
+                            ),
+                          ],
+                          desktopColumns: 3,
+                          compact: true,
+                        ),
                         if (warehouses.any(
                           (warehouse) => warehouse.id == warehouseId,
                         ))
@@ -2585,6 +2679,123 @@ class _StockPageState extends State<StockPage> {
                                 fontWeight: FontWeight.w600,
                               ),
                             ),
+                          ),
+                        Row(
+                          children: [
+                            Expanded(
+                              child: _formSectionHeader(
+                                'Документы отгрузки',
+                                Icons.description_outlined,
+                                accent: Colors.indigo.shade600,
+                                compact: true,
+                              ),
+                            ),
+                            const SizedBox(width: 8),
+                            TextButton.icon(
+                              onPressed: () => setDialogState(
+                                () => documents.add(_ShipmentDocumentInput()),
+                              ),
+                              icon: const Icon(Icons.add),
+                              label: const Text('Добавить документ'),
+                            ),
+                          ],
+                        ),
+                        for (var index = 0; index < documents.length; index++)
+                          _responsiveFormFields(
+                            [
+                              DropdownButtonFormField<String>(
+                                key: ValueKey('shipment-document-type-$index'),
+                                isExpanded: true,
+                                initialValue: documents[index].type,
+                                decoration: const InputDecoration(
+                                  labelText: 'Вид документа',
+                                ),
+                                items: [
+                                  for (final entry
+                                      in _shipmentDocumentTypes.entries)
+                                    DropdownMenuItem(
+                                      value: entry.key,
+                                      child: Text(entry.value),
+                                    ),
+                                ],
+                                onChanged: (value) {
+                                  if (value != null) {
+                                    setDialogState(
+                                      () => documents[index].type = value,
+                                    );
+                                  }
+                                },
+                              ),
+                              TextFormField(
+                                key: ValueKey(
+                                  'shipment-document-number-$index',
+                                ),
+                                controller: documents[index].number,
+                                decoration: const InputDecoration(
+                                  labelText: 'Номер документа',
+                                ),
+                                validator: (value) {
+                                  final hasNumber =
+                                      value?.trim().isNotEmpty ?? false;
+                                  final hasDate =
+                                      documents[index].documentDate != null;
+                                  return hasNumber == hasDate
+                                      ? null
+                                      : 'Заполните и номер, и дату документа';
+                                },
+                              ),
+                              Row(
+                                children: [
+                                  Expanded(
+                                    child: OutlinedButton.icon(
+                                      key: ValueKey(
+                                        'shipment-document-date-$index',
+                                      ),
+                                      onPressed: () async {
+                                        final picked = await showDatePicker(
+                                          context: context,
+                                          initialDate:
+                                              documents[index].documentDate ??
+                                              shipmentDate,
+                                          firstDate: DateTime(2000),
+                                          lastDate: DateTime(2100),
+                                        );
+                                        if (picked != null) {
+                                          setDialogState(
+                                            () =>
+                                                documents[index].documentDate =
+                                                    picked,
+                                          );
+                                        }
+                                      },
+                                      icon: const Icon(
+                                        Icons.calendar_today,
+                                        size: 18,
+                                      ),
+                                      label: Text(
+                                        documents[index].documentDate == null
+                                            ? 'Дата документа'
+                                            : _dateOnly(
+                                                documents[index].documentDate!,
+                                              ),
+                                      ),
+                                    ),
+                                  ),
+                                  IconButton(
+                                    tooltip: 'Удалить документ',
+                                    visualDensity: VisualDensity.compact,
+                                    onPressed: () => setDialogState(
+                                      () => documents.removeAt(index).dispose(),
+                                    ),
+                                    icon: const Icon(
+                                      Icons.remove_circle_outline,
+                                    ),
+                                  ),
+                                ],
+                              ),
+                            ],
+                            desktopColumns: 3,
+                            compact: true,
                           ),
                         if (availableItems.isEmpty)
                           const Padding(
@@ -2628,21 +2839,21 @@ class _StockPageState extends State<StockPage> {
                               side: const BorderSide(color: Color(0xFFFCD34D)),
                             ),
                             child: Padding(
-                              padding: const EdgeInsets.all(10),
+                              padding: const EdgeInsets.all(6),
                               child: Column(
                                 children: [
-                                  Row(
-                                    children: [
-                                      Expanded(
-                                        child: Text(
-                                          'Позиция ${index + 1}',
-                                          style: const TextStyle(
-                                            fontWeight: FontWeight.w600,
-                                            color: Color(0xFF92400E),
+                                  if (lines.length > 1)
+                                    Row(
+                                      children: [
+                                        Expanded(
+                                          child: Text(
+                                            'Позиция ${index + 1}',
+                                            style: const TextStyle(
+                                              fontWeight: FontWeight.w600,
+                                              color: Color(0xFF92400E),
+                                            ),
                                           ),
                                         ),
-                                      ),
-                                      if (lines.length > 1)
                                         IconButton(
                                           tooltip: 'Удалить позицию',
                                           onPressed: () => setDialogState(
@@ -2653,71 +2864,78 @@ class _StockPageState extends State<StockPage> {
                                             Icons.delete_outline,
                                           ),
                                         ),
-                                    ],
-                                  ),
-                                  const SizedBox(height: 8),
-                                  DropdownButtonFormField<String>(
-                                    initialValue:
-                                        availableItems.any(
-                                          (item) =>
-                                              item.id == lines[index].itemId,
-                                        )
-                                        ? lines[index].itemId
-                                        : null,
-                                    decoration: const InputDecoration(
-                                      labelText: 'Товарная позиция',
+                                      ],
                                     ),
-                                    validator: (value) => value == null
-                                        ? 'Выберите позицию.'
-                                        : null,
-                                    items: [
-                                      for (final item in availableItems)
-                                        DropdownMenuItem(
-                                          value: item.id,
-                                          child: Text(
-                                            '${item.categoryName.isEmpty ? '' : '${item.categoryName} · '}${item.name} · '
-                                            'остаток ${item.availableAt(warehouseId).toStringAsFixed(3)} ${item.unit}',
-                                            overflow: TextOverflow.ellipsis,
-                                          ),
+                                  _responsiveFormFields(
+                                    [
+                                      DropdownButtonFormField<String>(
+                                        isExpanded: true,
+                                        initialValue:
+                                            availableItems.any(
+                                              (item) =>
+                                                  item.id ==
+                                                  lines[index].itemId,
+                                            )
+                                            ? lines[index].itemId
+                                            : null,
+                                        decoration: const InputDecoration(
+                                          labelText: 'Товарная позиция',
                                         ),
-                                    ],
-                                    onChanged: (value) => setDialogState(
-                                      () => lines[index].itemId = value,
-                                    ),
-                                  ),
-                                  const SizedBox(height: 8),
-                                  _responsiveFormFields([
-                                    TextFormField(
-                                      controller: lines[index].quantity,
-                                      keyboardType:
-                                          const TextInputType.numberWithOptions(
-                                            decimal: true,
-                                          ),
-                                      decoration: InputDecoration(
-                                        labelText:
-                                            'Количество (${availableItems.where((item) => item.id == lines[index].itemId).firstOrNull?.unit ?? 'ед.'})',
+                                        validator: (value) => value == null
+                                            ? 'Выберите позицию.'
+                                            : null,
+                                        items: [
+                                          for (final item in availableItems)
+                                            DropdownMenuItem(
+                                              value: item.id,
+                                              child: Text(
+                                                '${item.categoryName.isEmpty ? '' : '${item.categoryName} · '}${item.name} · '
+                                                'остаток ${item.availableAt(warehouseId).toStringAsFixed(3)} ${item.unit}',
+                                                overflow: TextOverflow.ellipsis,
+                                              ),
+                                            ),
+                                        ],
+                                        onChanged: (value) => setDialogState(
+                                          () => lines[index].itemId = value,
+                                        ),
                                       ),
-                                      validator: _positiveQuantityValidator,
-                                      onChanged: (_) => setDialogState(() {}),
-                                    ),
-                                    if (!_isAssignedStorekeeper)
                                       TextFormField(
-                                        controller: lines[index].unitPrice,
+                                        controller: lines[index].quantity,
                                         keyboardType:
                                             const TextInputType.numberWithOptions(
                                               decimal: true,
                                             ),
-                                        decoration: const InputDecoration(
-                                          labelText: 'Цена за единицу, BYN',
+                                        decoration: InputDecoration(
+                                          labelText:
+                                              'Количество (${availableItems.where((item) => item.id == lines[index].itemId).firstOrNull?.unit ?? 'ед.'})',
                                         ),
-                                        validator: (value) =>
-                                            _shipmentPriceValidator(
-                                              value,
-                                              lines,
-                                            ),
+                                        validator: _positiveQuantityValidator,
                                         onChanged: (_) => setDialogState(() {}),
                                       ),
-                                  ], desktopColumns: _isAssignedStorekeeper ? 1 : 2),
+                                      if (!_isAssignedStorekeeper)
+                                        TextFormField(
+                                          controller: lines[index].unitPrice,
+                                          keyboardType:
+                                              const TextInputType.numberWithOptions(
+                                                decimal: true,
+                                              ),
+                                          decoration: const InputDecoration(
+                                            labelText: 'Цена за единицу, BYN',
+                                          ),
+                                          validator: (value) =>
+                                              _shipmentPriceValidator(
+                                                value,
+                                                lines,
+                                              ),
+                                          onChanged: (_) =>
+                                              setDialogState(() {}),
+                                        ),
+                                    ],
+                                    desktopColumns: _isAssignedStorekeeper
+                                        ? 2
+                                        : 3,
+                                    compact: true,
+                                  ),
                                   if (!_isAssignedStorekeeper)
                                     Align(
                                       alignment: Alignment.centerRight,
@@ -2732,162 +2950,105 @@ class _StockPageState extends State<StockPage> {
                               ),
                             ),
                           ),
-                        Container(
-                          width: double.infinity,
-                          margin: const EdgeInsets.only(top: 8),
-                          padding: const EdgeInsets.all(14),
-                          decoration: BoxDecoration(
-                            color: const Color(0xFFECFDF3),
-                            borderRadius: BorderRadius.circular(10),
-                            border: Border.all(color: const Color(0xFF86EFAC)),
-                          ),
-                          child: Row(
-                            children: [
-                              const Icon(
-                                Icons.calculate_outlined,
-                                color: Color(0xFF15803D),
-                              ),
-                              const SizedBox(width: 10),
-                              Expanded(
-                                child: Text(
-                                  'Количество: ${_shipmentQuantitySummary(lines, items)}',
-                                  style: const TextStyle(
-                                    color: Color(0xFF166534),
-                                    fontWeight: FontWeight.w600,
-                                  ),
-                                ),
-                              ),
-                              if (_isAssignedStorekeeper)
-                                const Text(
-                                  'Стоимость укажет бухгалтер',
-                                  style: TextStyle(
-                                    color: Color(0xFF166534),
-                                    fontWeight: FontWeight.w700,
-                                  ),
-                                )
-                              else
-                                Text(
-                                  '${_shipmentTotal(lines)} BYN',
-                                  style: const TextStyle(
-                                    color: Color(0xFF166534),
-                                    fontSize: 18,
-                                    fontWeight: FontWeight.w800,
-                                  ),
-                                ),
-                            ],
-                          ),
-                        ),
-                        _responsiveFormFields([
-                          DropdownButtonFormField<String>(
-                            initialValue: paymentMethod,
-                            decoration: const InputDecoration(
-                              labelText: 'Способ оплаты',
-                              prefixIcon: Icon(
-                                Icons.account_balance_wallet_outlined,
-                              ),
-                            ),
-                            items: [
-                              for (final entry
-                                  in _shipmentPaymentMethods.entries)
-                                if (!_isAssignedStorekeeper ||
-                                    entry.key == 'CASH')
-                                  DropdownMenuItem(
-                                    value: entry.key,
-                                    child: Text(entry.value),
-                                  ),
-                            ],
-                            onChanged: (value) {
-                              if (value != null) {
-                                setDialogState(() => paymentMethod = value);
-                              }
-                            },
-                          ),
-                        ], desktopColumns: 1),
-                        _formSectionHeader(
-                          'Документы',
-                          Icons.description_outlined,
-                          accent: Colors.indigo.shade600,
-                        ),
-                        Align(
-                          alignment: Alignment.centerRight,
-                          child: TextButton.icon(
-                            onPressed: () => setDialogState(
-                              () => documents.add(_ShipmentDocumentInput()),
-                            ),
-                            icon: const Icon(Icons.add),
-                            label: const Text('Добавить документ'),
-                          ),
-                        ),
-                        for (var index = 0; index < documents.length; index++)
-                          Column(
-                            children: [
-                              _responsiveFormFields([
+                        LayoutBuilder(
+                          builder: (context, constraints) {
+                            final paymentField =
                                 DropdownButtonFormField<String>(
-                                  initialValue: documents[index].type,
+                                  isExpanded: true,
+                                  initialValue: paymentMethod,
                                   decoration: const InputDecoration(
-                                    labelText: 'Вид документа',
+                                    labelText: 'Способ оплаты',
+                                    prefixIcon: Icon(
+                                      Icons.account_balance_wallet_outlined,
+                                    ),
                                   ),
                                   items: [
                                     for (final entry
-                                        in _shipmentDocumentTypes.entries)
-                                      DropdownMenuItem(
-                                        value: entry.key,
-                                        child: Text(entry.value),
-                                      ),
+                                        in _shipmentPaymentMethods.entries)
+                                      if (!_isAssignedStorekeeper ||
+                                          entry.key == 'CASH')
+                                        DropdownMenuItem(
+                                          value: entry.key,
+                                          child: Text(entry.value),
+                                        ),
                                   ],
                                   onChanged: (value) {
                                     if (value != null) {
                                       setDialogState(
-                                        () => documents[index].type = value,
+                                        () => paymentMethod = value,
                                       );
                                     }
                                   },
+                                );
+                            final summary = Row(
+                              children: [
+                                const Icon(
+                                  Icons.calculate_outlined,
+                                  color: Color(0xFF15803D),
                                 ),
-                                TextFormField(
-                                  controller: documents[index].number,
-                                  decoration: const InputDecoration(
-                                    labelText: 'Номер',
-                                  ),
-                                ),
-                                OutlinedButton(
-                                  onPressed: () async {
-                                    final picked = await showDatePicker(
-                                      context: context,
-                                      initialDate:
-                                          documents[index].documentDate ??
-                                          shipmentDate,
-                                      firstDate: DateTime(2000),
-                                      lastDate: DateTime(2100),
-                                    );
-                                    if (picked != null) {
-                                      setDialogState(
-                                        () => documents[index].documentDate =
-                                            picked,
-                                      );
-                                    }
-                                  },
+                                const SizedBox(width: 8),
+                                Expanded(
                                   child: Text(
-                                    documents[index].documentDate == null
-                                        ? 'Дата'
-                                        : _dateOnly(
-                                            documents[index].documentDate!,
-                                          ),
-                                    overflow: TextOverflow.ellipsis,
+                                    'Количество: ${_shipmentQuantitySummary(lines, items)}',
+                                    style: const TextStyle(
+                                      color: Color(0xFF166534),
+                                      fontWeight: FontWeight.w600,
+                                    ),
                                   ),
                                 ),
-                              ], desktopColumns: 3),
-                              Align(
-                                alignment: Alignment.centerRight,
-                                child: IconButton(
-                                  tooltip: 'Удалить документ',
-                                  onPressed: () => setDialogState(
-                                    () => documents.removeAt(index).dispose(),
+                                if (_isAssignedStorekeeper)
+                                  const Text(
+                                    'Стоимость укажет бухгалтер',
+                                    style: TextStyle(
+                                      color: Color(0xFF166534),
+                                      fontWeight: FontWeight.w700,
+                                    ),
+                                  )
+                                else
+                                  Text(
+                                    '${_shipmentTotal(lines)} BYN',
+                                    style: const TextStyle(
+                                      color: Color(0xFF166534),
+                                      fontSize: 18,
+                                      fontWeight: FontWeight.w800,
+                                    ),
                                   ),
-                                  icon: const Icon(Icons.remove_circle_outline),
+                              ],
+                            );
+                            return Container(
+                              width: double.infinity,
+                              margin: const EdgeInsets.only(top: 6),
+                              padding: const EdgeInsets.all(10),
+                              decoration: BoxDecoration(
+                                color: const Color(0xFFECFDF3),
+                                borderRadius: BorderRadius.circular(10),
+                                border: Border.all(
+                                  color: const Color(0xFF86EFAC),
                                 ),
                               ),
-                            ],
-                          ),
+                              child: constraints.maxWidth >= 820
+                                  ? Row(
+                                      children: [
+                                        Expanded(child: summary),
+                                        const SizedBox(width: 12),
+                                        SizedBox(
+                                          width: 250,
+                                          child: paymentField,
+                                        ),
+                                      ],
+                                    )
+                                  : Column(
+                                      crossAxisAlignment:
+                                          CrossAxisAlignment.stretch,
+                                      children: [
+                                        summary,
+                                        const SizedBox(height: 8),
+                                        paymentField,
+                                      ],
+                                    ),
+                            );
+                          },
+                        ),
                       ],
                     ),
                   ),
@@ -2943,6 +3104,7 @@ class _StockPageState extends State<StockPage> {
                 ),
               ],
             ),
+            compact: true,
           );
         },
       ),
@@ -4911,6 +5073,490 @@ class _ShipmentDocumentInput {
   DateTime? documentDate;
 
   void dispose() => number.dispose();
+}
+
+class _ShipmentTtnDraftDialog extends StatefulWidget {
+  const _ShipmentTtnDraftDialog({required this.shipment});
+
+  final StockShipmentRecord shipment;
+
+  @override
+  State<_ShipmentTtnDraftDialog> createState() =>
+      _ShipmentTtnDraftDialogState();
+}
+
+class _ShipmentTtnDraftDialogState extends State<_ShipmentTtnDraftDialog> {
+  final _formKey = GlobalKey<FormState>();
+
+  late final _number = TextEditingController(
+    text: widget.shipment.ttnNumber.isNotEmpty
+        ? widget.shipment.ttnNumber
+        : widget.shipment.documents
+              .where((document) => document.type == 'WAYBILL')
+              .firstOrNull
+              ?.number,
+  );
+  late final _shipperName = TextEditingController(
+    text: widget.shipment.ttnShipperName,
+  );
+  late final _shipperTaxId = TextEditingController(
+    text: widget.shipment.ttnShipperTaxId,
+  );
+  late final _shipperAddress = TextEditingController(
+    text: widget.shipment.ttnShipperAddress,
+  );
+  late final _payerName = TextEditingController(
+    text: widget.shipment.ttnPayerName,
+  );
+  late final _payerAddress = TextEditingController(
+    text: widget.shipment.ttnPayerAddress,
+  );
+  late final _carrierName = TextEditingController(
+    text: widget.shipment.ttnCarrierName,
+  );
+  late final _carrierTaxId = TextEditingController(
+    text: widget.shipment.ttnCarrierTaxId,
+  );
+  late final _carrierAddress = TextEditingController(
+    text: widget.shipment.ttnCarrierAddress,
+  );
+  late final _loadingPoint = TextEditingController(
+    text: widget.shipment.ttnLoadingPoint.isNotEmpty
+        ? widget.shipment.ttnLoadingPoint
+        : widget.shipment.warehouseAddress,
+  );
+  late final _unloadingPoint = TextEditingController(
+    text: widget.shipment.ttnUnloadingPoint.isNotEmpty
+        ? widget.shipment.ttnUnloadingPoint
+        : widget.shipment.counterpartyAddress,
+  );
+  late final _vehicleNumber = TextEditingController(
+    text: widget.shipment.vehicleNumber,
+  );
+  late final _trailerNumber = TextEditingController(
+    text: widget.shipment.ttnTrailerNumber,
+  );
+  late final _driverName = TextEditingController(
+    text: widget.shipment.driverName,
+  );
+  late final _tripSheetNumber = TextEditingController(
+    text: widget.shipment.ttnTripSheetNumber,
+  );
+  late final _basis = TextEditingController(
+    text: widget.shipment.ttnBasis.isNotEmpty
+        ? widget.shipment.ttnBasis
+        : widget.shipment.documents
+              .where((document) => document.type == 'INVOICE')
+              .map((document) => document.number)
+              .join(', '),
+  );
+  late final _packageCount = TextEditingController(
+    text: widget.shipment.ttnPackageCount?.toString(),
+  );
+  late final _grossWeight = TextEditingController(
+    text: widget.shipment.ttnGrossWeight,
+  );
+  late final _vatAmount = TextEditingController(
+    text: widget.shipment.ttnVatAmount,
+  );
+
+  @override
+  void dispose() {
+    for (final controller in [
+      _number,
+      _shipperName,
+      _shipperTaxId,
+      _shipperAddress,
+      _payerName,
+      _payerAddress,
+      _carrierName,
+      _carrierTaxId,
+      _carrierAddress,
+      _loadingPoint,
+      _unloadingPoint,
+      _vehicleNumber,
+      _trailerNumber,
+      _driverName,
+      _tripSheetNumber,
+      _basis,
+      _packageCount,
+      _grossWeight,
+      _vatAmount,
+    ]) {
+      controller.dispose();
+    }
+    super.dispose();
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final dialogWidth = (MediaQuery.sizeOf(context).width - 40).clamp(
+      280.0,
+      900.0,
+    );
+    return AlertDialog(
+      titlePadding: const EdgeInsets.fromLTRB(20, 16, 12, 8),
+      contentPadding: const EdgeInsets.fromLTRB(20, 8, 20, 12),
+      actionsPadding: const EdgeInsets.fromLTRB(16, 0, 16, 12),
+      title: Row(
+        children: [
+          Container(
+            padding: const EdgeInsets.all(8),
+            decoration: BoxDecoration(
+              color: const Color(0xFFFFF1C2),
+              borderRadius: BorderRadius.circular(9),
+            ),
+            child: const Icon(
+              Icons.print_outlined,
+              color: Color(0xFF9A6700),
+              size: 20,
+            ),
+          ),
+          const SizedBox(width: 10),
+          const Expanded(
+            child: Text(
+              'Подготовка проекта ТТН-1',
+              style: TextStyle(fontSize: 18, fontWeight: FontWeight.w700),
+            ),
+          ),
+          IconButton(
+            tooltip: 'Закрыть',
+            visualDensity: VisualDensity.compact,
+            onPressed: () => Navigator.pop(context),
+            icon: const Icon(Icons.close),
+          ),
+        ],
+      ),
+      content: SizedBox(
+        width: dialogWidth,
+        child: Form(
+          key: _formKey,
+          child: SingleChildScrollView(
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                Container(
+                  width: double.infinity,
+                  padding: const EdgeInsets.symmetric(
+                    horizontal: 10,
+                    vertical: 8,
+                  ),
+                  decoration: BoxDecoration(
+                    color: const Color(0xFFF8FAFC),
+                    borderRadius: BorderRadius.circular(8),
+                  ),
+                  child: const Text(
+                    'Заполните реквизиты, которых нет в карточке отгрузки. '
+                    'Форма сформирует четыре экземпляра. Это проект для переноса '
+                    'на защищённый бланк ТТН-1, а не самостоятельный бланк.',
+                    style: TextStyle(color: Color(0xFF64748B), fontSize: 12),
+                  ),
+                ),
+                const SizedBox(height: 10),
+                _section(
+                  title: 'ТТН-1 и стороны',
+                  icon: Icons.description_outlined,
+                  accent: const Color(0xFF3B82F6),
+                  tint: const Color(0xFFF1F6FE),
+                  children: [
+                    _field(
+                      _number,
+                      'Серия и номер бланка ТТН-1 *',
+                      icon: Icons.receipt_long_outlined,
+                      required: true,
+                    ),
+                    _field(
+                      _shipperName,
+                      'Грузоотправитель — наименование *',
+                      icon: Icons.business_outlined,
+                      required: true,
+                    ),
+                    _field(
+                      _shipperTaxId,
+                      'УНП грузоотправителя *',
+                      icon: Icons.badge_outlined,
+                      required: true,
+                    ),
+                    _field(
+                      _shipperAddress,
+                      'Адрес грузоотправителя *',
+                      icon: Icons.location_on_outlined,
+                      required: true,
+                    ),
+                    _field(
+                      _payerName,
+                      'Плательщик / заказчик перевозки',
+                      icon: Icons.person_outline,
+                    ),
+                    _field(
+                      _payerAddress,
+                      'Адрес плательщика',
+                      icon: Icons.location_on_outlined,
+                    ),
+                    _field(
+                      _carrierName,
+                      'Перевозчик — наименование *',
+                      icon: Icons.local_shipping_outlined,
+                      required: true,
+                    ),
+                    _field(
+                      _carrierTaxId,
+                      'УНП перевозчика',
+                      icon: Icons.badge_outlined,
+                    ),
+                    _field(
+                      _carrierAddress,
+                      'Адрес перевозчика *',
+                      icon: Icons.location_on_outlined,
+                      required: true,
+                      fullWidth: true,
+                    ),
+                  ],
+                ),
+                const SizedBox(height: 10),
+                _section(
+                  title: 'Перевозка и груз',
+                  icon: Icons.local_shipping_outlined,
+                  accent: const Color(0xFF3B8D66),
+                  tint: const Color(0xFFF0F8F3),
+                  children: [
+                    _field(
+                      _loadingPoint,
+                      'Пункт погрузки *',
+                      icon: Icons.home_outlined,
+                      required: true,
+                    ),
+                    _field(
+                      _unloadingPoint,
+                      'Пункт разгрузки *',
+                      icon: Icons.home_outlined,
+                      required: true,
+                    ),
+                    _field(
+                      _vehicleNumber,
+                      'Государственный номер автомобиля *',
+                      icon: Icons.directions_car_outlined,
+                      required: true,
+                    ),
+                    _field(
+                      _trailerNumber,
+                      'Номер прицепа',
+                      icon: Icons.local_shipping_outlined,
+                    ),
+                    _field(
+                      _driverName,
+                      'ФИО водителя *',
+                      icon: Icons.person_outline,
+                      required: true,
+                    ),
+                    _field(
+                      _tripSheetNumber,
+                      'Номер путевого листа',
+                      icon: Icons.assignment_outlined,
+                    ),
+                  ],
+                ),
+                const SizedBox(height: 10),
+                _section(
+                  title: 'Дополнительные сведения',
+                  icon: Icons.inventory_2_outlined,
+                  accent: const Color(0xFFD98B19),
+                  tint: const Color(0xFFFFF8E8),
+                  children: [
+                    _field(
+                      _basis,
+                      'Основание отпуска (договор, заказ)',
+                      icon: Icons.description_outlined,
+                    ),
+                    _field(
+                      _packageCount,
+                      'Количество грузовых мест *',
+                      icon: Icons.inventory_2_outlined,
+                      required: true,
+                      numeric: true,
+                      validator: _positiveInteger,
+                    ),
+                    _field(
+                      _grossWeight,
+                      'Масса брутто, кг *',
+                      icon: Icons.scale_outlined,
+                      required: true,
+                      numeric: true,
+                      validator: _positiveDecimal,
+                    ),
+                    _field(
+                      _vatAmount,
+                      'Сумма НДС, BYN (если применимо)',
+                      icon: Icons.request_quote_outlined,
+                      numeric: true,
+                      validator: _optionalNonNegativeDecimal,
+                    ),
+                  ],
+                ),
+              ],
+            ),
+          ),
+        ),
+      ),
+      actions: [
+        TextButton(
+          onPressed: () => Navigator.pop(context),
+          child: const Text('Отмена'),
+        ),
+        FilledButton.icon(
+          onPressed: () {
+            if (!_formKey.currentState!.validate()) return;
+            String read(TextEditingController controller) =>
+                controller.text.trim();
+            Navigator.pop(
+              context,
+              ShipmentTtnDraftDetails(
+                number: read(_number),
+                shipperName: read(_shipperName),
+                shipperTaxId: read(_shipperTaxId),
+                shipperAddress: read(_shipperAddress),
+                payerName: read(_payerName),
+                payerAddress: read(_payerAddress),
+                carrierName: read(_carrierName),
+                carrierTaxId: read(_carrierTaxId),
+                carrierAddress: read(_carrierAddress),
+                loadingPoint: read(_loadingPoint),
+                unloadingPoint: read(_unloadingPoint),
+                vehicleNumber: read(_vehicleNumber),
+                trailerNumber: read(_trailerNumber),
+                driverName: read(_driverName),
+                tripSheetNumber: read(_tripSheetNumber),
+                basis: read(_basis),
+                packageCount: read(_packageCount),
+                grossWeight: read(_grossWeight),
+                vatAmount: read(_vatAmount),
+              ),
+            );
+          },
+          icon: const Icon(Icons.print_outlined),
+          label: const Text('Сформировать и печатать'),
+        ),
+      ],
+    );
+  }
+
+  Widget _section({
+    required String title,
+    required IconData icon,
+    required Color accent,
+    required Color tint,
+    required List<Widget> children,
+  }) => Container(
+    width: double.infinity,
+    padding: const EdgeInsets.all(10),
+    decoration: BoxDecoration(
+      color: tint,
+      border: Border.all(color: accent.withValues(alpha: 0.18)),
+      borderRadius: BorderRadius.circular(10),
+    ),
+    child: Column(
+      crossAxisAlignment: CrossAxisAlignment.start,
+      children: [
+        Row(
+          children: [
+            Icon(icon, size: 18, color: accent),
+            const SizedBox(width: 8),
+            Text(
+              title,
+              style: TextStyle(
+                color: const Color(0xFF26364A),
+                fontSize: 14,
+                fontWeight: FontWeight.w700,
+              ),
+            ),
+          ],
+        ),
+        const SizedBox(height: 8),
+        _fields(children),
+      ],
+    ),
+  );
+
+  Widget _fields(List<Widget> children) => LayoutBuilder(
+    builder: (context, constraints) {
+      final columns = constraints.maxWidth >= 420 ? 2 : 1;
+      final gap = 10.0;
+      final fieldWidth = columns == 1
+          ? constraints.maxWidth
+          : (constraints.maxWidth - gap) / 2;
+      return Wrap(
+        spacing: gap,
+        runSpacing: 7,
+        children: [
+          for (final child in children)
+            SizedBox(
+              width: child is _FullWidthTtnField
+                  ? constraints.maxWidth
+                  : fieldWidth,
+              child: child is _FullWidthTtnField ? child.child : child,
+            ),
+        ],
+      );
+    },
+  );
+
+  Widget _field(
+    TextEditingController controller,
+    String label, {
+    required IconData icon,
+    bool required = false,
+    bool numeric = false,
+    bool fullWidth = false,
+    String? Function(String?)? validator,
+  }) {
+    final field = TextFormField(
+      controller: controller,
+      keyboardType: numeric
+          ? const TextInputType.numberWithOptions(decimal: true)
+          : TextInputType.text,
+      decoration: InputDecoration(
+        labelText: label,
+        prefixIcon: Icon(icon, size: 18),
+        isDense: true,
+        border: const OutlineInputBorder(),
+      ),
+      validator:
+          validator ??
+          (value) => required && (value == null || value.trim().isEmpty)
+              ? 'Заполните поле'
+              : null,
+    );
+    return fullWidth ? _FullWidthTtnField(field) : field;
+  }
+
+  static String? _positiveInteger(String? value) {
+    final parsed = int.tryParse(value?.trim() ?? '');
+    return parsed == null || parsed <= 0
+        ? 'Укажите целое число больше нуля'
+        : null;
+  }
+
+  static String? _positiveDecimal(String? value) {
+    final parsed = double.tryParse((value?.trim() ?? '').replaceAll(',', '.'));
+    return parsed == null || parsed <= 0 ? 'Укажите число больше нуля' : null;
+  }
+
+  static String? _optionalNonNegativeDecimal(String? value) {
+    if (value == null || value.trim().isEmpty) return null;
+    final parsed = double.tryParse(value.trim().replaceAll(',', '.'));
+    return parsed == null || parsed < 0
+        ? 'Укажите ноль или положительное число'
+        : null;
+  }
+}
+
+class _FullWidthTtnField extends StatelessWidget {
+  const _FullWidthTtnField(this.child);
+
+  final Widget child;
+
+  @override
+  Widget build(BuildContext context) => child;
 }
 
 class _StockParameterPreset {

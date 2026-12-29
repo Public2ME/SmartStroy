@@ -25,6 +25,7 @@ model Supplier {
   bankName            String?
   bankAccount         String?
   bankBic             String?
+  isActive            Boolean        @default(true)
   createdAt           DateTime       @default(now())
   updatedAt           DateTime       @updatedAt
   deletedAt           DateTime?
@@ -48,6 +49,7 @@ model Buyer {
   bankName            String?
   bankAccount         String?
   bankBic             String?
+  isActive            Boolean         @default(true)
   createdAt           DateTime        @default(now())
   updatedAt           DateTime        @updatedAt
   deletedAt           DateTime?
@@ -219,6 +221,23 @@ model StockShipment {
   storekeeperName           String                        @db.VarChar(200)
   vehicleNumber             String                        @default("") @db.VarChar(50)
   driverName                String                        @default("") @db.VarChar(200)
+  ttnNumber                 String                        @default("") @db.VarChar(100)
+  ttnShipperName            String                        @default("") @db.VarChar(200)
+  ttnShipperTaxId           String                        @default("") @db.VarChar(32)
+  ttnShipperAddress         String                        @default("") @db.VarChar(500)
+  ttnPayerName              String                        @default("") @db.VarChar(200)
+  ttnPayerAddress           String                        @default("") @db.VarChar(500)
+  ttnCarrierName            String                        @default("") @db.VarChar(200)
+  ttnCarrierTaxId           String                        @default("") @db.VarChar(32)
+  ttnCarrierAddress         String                        @default("") @db.VarChar(500)
+  ttnLoadingPoint           String                        @default("") @db.VarChar(500)
+  ttnUnloadingPoint         String                        @default("") @db.VarChar(500)
+  ttnTrailerNumber          String                        @default("") @db.VarChar(50)
+  ttnTripSheetNumber        String                        @default("") @db.VarChar(100)
+  ttnBasis                  String                        @default("") @db.VarChar(300)
+  ttnPackageCount           Int?
+  ttnGrossWeight            Decimal?                      @db.Decimal(14, 3)
+  ttnVatAmount              Decimal?                      @db.Decimal(14, 2)
   currency                  String                        @default("BYN") @db.VarChar(3)
   paymentMethod             StockShipmentPaymentMethod    @default(CASHLESS)
   totalAmount               Decimal?                      @db.Decimal(14, 2)

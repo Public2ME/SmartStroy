@@ -6,6 +6,7 @@ import {
   IsArray,
   IsDateString,
   IsEnum,
+  IsInt,
   IsNumber,
   IsOptional,
   IsString,
@@ -49,9 +50,8 @@ export class CreateStockShipmentDocumentDto {
   @MaxLength(100)
   number!: string;
 
-  @IsOptional()
   @IsDateString()
-  documentDate?: string;
+  documentDate!: string;
 }
 
 export class CreateStockShipmentDto {
@@ -94,6 +94,109 @@ export class CreateStockShipmentDto {
   @ValidateNested({ each: true })
   @Type(() => CreateStockShipmentDocumentDto)
   documents?: CreateStockShipmentDocumentDto[];
+}
+
+export class UpdateShipmentTtnDetailsDto {
+  @IsOptional()
+  @IsString()
+  @MaxLength(100)
+  ttnNumber?: string;
+
+  @IsOptional()
+  @IsString()
+  @MaxLength(200)
+  ttnShipperName?: string;
+
+  @IsOptional()
+  @IsString()
+  @MaxLength(32)
+  ttnShipperTaxId?: string;
+
+  @IsOptional()
+  @IsString()
+  @MaxLength(500)
+  ttnShipperAddress?: string;
+
+  @IsOptional()
+  @IsString()
+  @MaxLength(200)
+  ttnPayerName?: string;
+
+  @IsOptional()
+  @IsString()
+  @MaxLength(500)
+  ttnPayerAddress?: string;
+
+  @IsOptional()
+  @IsString()
+  @MaxLength(200)
+  ttnCarrierName?: string;
+
+  @IsOptional()
+  @IsString()
+  @MaxLength(32)
+  ttnCarrierTaxId?: string;
+
+  @IsOptional()
+  @IsString()
+  @MaxLength(500)
+  ttnCarrierAddress?: string;
+
+  @IsOptional()
+  @IsString()
+  @MaxLength(500)
+  ttnLoadingPoint?: string;
+
+  @IsOptional()
+  @IsString()
+  @MaxLength(500)
+  ttnUnloadingPoint?: string;
+
+  @IsOptional()
+  @IsString()
+  @MaxLength(50)
+  vehicleNumber?: string;
+
+  @IsOptional()
+  @IsString()
+  @MaxLength(200)
+  driverName?: string;
+
+  @IsOptional()
+  @IsString()
+  @MaxLength(50)
+  ttnTrailerNumber?: string;
+
+  @IsOptional()
+  @IsString()
+  @MaxLength(100)
+  ttnTripSheetNumber?: string;
+
+  @IsOptional()
+  @IsString()
+  @MaxLength(300)
+  ttnBasis?: string;
+
+  @IsOptional()
+  @Type(() => Number)
+  @IsInt()
+  @Min(1)
+  @Max(1_000_000)
+  ttnPackageCount?: number | null;
+
+  @IsOptional()
+  @Type(() => Number)
+  @IsNumber({ maxDecimalPlaces: 3 })
+  @Min(0.001)
+  @Max(1_000_000_000)
+  ttnGrossWeight?: number | null;
+
+  @IsOptional()
+  @Type(() => Number)
+  @IsNumber({ maxDecimalPlaces: 2 })
+  @Min(0)
+  @Max(1_000_000_000)
+  ttnVatAmount?: number | null;
 }
 
 export class UpdateStockShipmentPricingLineDto {

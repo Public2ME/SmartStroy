@@ -1,5 +1,6 @@
 import {
   IsEmail,
+  IsBoolean,
   IsIn,
   IsOptional,
   IsString,
@@ -25,6 +26,10 @@ export class UpdateSupplierDto {
   @IsOptional()
   @IsIn(supplierCountries)
   registrationCountry?: (typeof supplierCountries)[number];
+
+  @IsOptional()
+  @IsBoolean()
+  isActive?: boolean;
 
   @IsOptional()
   @IsString()

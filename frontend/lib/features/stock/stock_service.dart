@@ -159,6 +159,17 @@ class StockService {
     );
   }
 
+  Future<void> updateShipmentTtnDetails(
+    String id,
+    Map<String, Object?> data,
+  ) async {
+    await _authService.apiRequest(
+      'PATCH',
+      '/stock/shipments/${Uri.encodeComponent(id)}/ttn-details',
+      body: data,
+    );
+  }
+
   Future<void> priceShipment(
     String id,
     List<Map<String, Object?>> lines,

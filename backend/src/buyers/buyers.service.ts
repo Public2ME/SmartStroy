@@ -21,6 +21,7 @@ const buyerSelect = {
   bankName: true,
   bankAccount: true,
   bankBic: true,
+  isActive: true,
   createdAt: true,
   updatedAt: true,
 } as const;
@@ -42,13 +43,25 @@ export class BuyersService {
     });
   }
 
+  listArchive() {
+    return this.prisma.buyer.findMany({
+      where: { deletedAt: { not: null } },
+      orderBy: { name: 'asc' },
+      select: buyerSelect,
+    });
+  }
+
   async create(input: CreateBuyerDto) {
+    const name = input.name.trim();
+    if (!name)
+      throw new BadRequestException('Укажите наименование покупателя.');
     try {
       return await this.prisma.buyer.create({
         data: {
-          name: input.name.trim(),
+          name,
           taxId: nullableText(input.taxId),
           registrationCountry: input.registrationCountry ?? 'RB',
+          isActive: input.isActive ?? true,
           address: nullableText(input.address),
           contactPerson: nullableText(input.contactPerson),
           email: nullableText(input.email)?.toLowerCase() ?? null,
@@ -69,6 +82,9 @@ export class BuyersService {
     if (Object.values(input).every((value) => value === undefined)) {
       throw new BadRequestException('Укажите данные для изменения.');
     }
+    if (input.name !== undefined && !input.name.trim()) {
+      throw new BadRequestException('Укажите наименование покупателя.');
+    }
 
     await this.ensureBuyerExists(id);
     try {
@@ -82,6 +98,7 @@ export class BuyersService {
           ...(input.registrationCountry === undefined
             ? {}
             : { registrationCountry: input.registrationCountry }),
+          ...(input.isActive === undefined ? {} : { isActive: input.isActive }),
           ...(input.address === undefined
             ? {}
             : { address: nullableText(input.address) }),
@@ -120,6 +137,17 @@ export class BuyersService {
       select: { id: true },
     });
     return { deleted: true };
+  }
+
+  async restore(id: string) {
+    const result = await this.prisma.buyer.updateMany({
+      where: { id, deletedAt: { not: null } },
+      data: { deletedAt: null },
+    });
+    if (result.count !== 1) {
+      throw new NotFoundException('Покупатель в архиве не найден.');
+    }
+    return { restored: true };
   }
 
   private async ensureBuyerExists(id: string) {

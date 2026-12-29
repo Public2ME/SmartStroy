@@ -52,7 +52,7 @@ describe('StockService', () => {
     user: { findFirst: vi.fn(), findMany: vi.fn() },
     userRole: { findFirst: vi.fn() },
     stockCategory: { create: vi.fn(), findFirst: vi.fn() },
-    supplier: { findFirst: vi.fn() },
+    supplier: { findFirst: vi.fn(), findMany: vi.fn() },
     stockWarehouse: {
       findFirst: vi.fn(),
       findMany: vi.fn(),
@@ -68,7 +68,12 @@ describe('StockService', () => {
       update: vi.fn(),
       delete: vi.fn(),
     },
-    stockShipment: { count: vi.fn(), findMany: vi.fn() },
+    stockShipment: {
+      count: vi.fn(),
+      findMany: vi.fn(),
+      findUnique: vi.fn(),
+      update: vi.fn(),
+    },
     mbpItem: {
       findFirst: vi.fn(),
       findMany: vi.fn(),
@@ -165,6 +170,19 @@ describe('StockService', () => {
     prisma.$transaction.mockImplementation(
       async (callback: (tx: typeof transaction) => Promise<unknown>) =>
         callback(transaction),
+    );
+  });
+
+  it('lists only active suppliers for stock operations', async () => {
+    prisma.supplier.findMany.mockResolvedValue([]);
+
+    await service.listSuppliers();
+
+    expect(prisma.supplier.findMany).toHaveBeenCalledWith(
+      expect.objectContaining({
+        where: { deletedAt: null, isActive: true },
+        orderBy: { name: 'asc' },
+      }),
     );
   });
 
@@ -365,7 +383,7 @@ describe('StockService', () => {
     await service.listShipmentBuyers();
 
     expect(prisma.buyer.findMany).toHaveBeenCalledWith({
-      where: { deletedAt: null },
+      where: { deletedAt: null, isActive: true },
       orderBy: { name: 'asc' },
       select: {
         id: true,
@@ -399,6 +417,7 @@ describe('StockService', () => {
         id: 'cashless-shipment',
         paymentMethod: 'CASHLESS',
         totalAmount: new Prisma.Decimal(50),
+        ttnVatAmount: new Prisma.Decimal(10),
         lines: [
           {
             id: 'cashless-line',
@@ -414,8 +433,39 @@ describe('StockService', () => {
     expect(shipments[0].totalAmount).toEqual(new Prisma.Decimal(25));
     expect(shipments[0].lines[0].lineTotal).toEqual(new Prisma.Decimal(25));
     expect(shipments[1].totalAmount).toBeNull();
+    expect(shipments[1].ttnVatAmount).toBeNull();
     expect(shipments[1].lines[0].unitPrice).toBeNull();
     expect(shipments[1].lines[0].lineTotal).toBeNull();
+  });
+
+  it('saves trimmed TTN details on an existing shipment', async () => {
+    prisma.stockShipment.findUnique.mockResolvedValue({ id: 'shipment-id' });
+    prisma.stockShipment.update.mockResolvedValue({ id: 'shipment-id' });
+
+    await service.updateShipmentTtnDetails('shipment-id', {
+      ttnNumber: '  AB 000123 ',
+      ttnShipperName: '  ООО Отправитель ',
+      ttnLoadingPoint: ' Минск, склад ',
+      vehicleNumber: ' 1234 AB-7 ',
+      ttnPackageCount: 2,
+      ttnGrossWeight: 125.5,
+      ttnVatAmount: 25.5,
+    });
+
+    expect(prisma.stockShipment.update).toHaveBeenCalledWith(
+      expect.objectContaining({
+        where: { id: 'shipment-id' },
+        data: expect.objectContaining({
+          ttnNumber: 'AB 000123',
+          ttnShipperName: 'ООО Отправитель',
+          ttnLoadingPoint: 'Минск, склад',
+          vehicleNumber: '1234 AB-7',
+          ttnPackageCount: 2,
+          ttnGrossWeight: new Prisma.Decimal(125.5),
+          ttnVatAmount: new Prisma.Decimal(25.5),
+        }),
+      }),
+    );
   });
 
   it('lists minimal warehouse options for stock operations', async () => {
@@ -765,7 +815,13 @@ describe('StockService', () => {
           { itemId: 'item-id', quantity: 1.5, unitPrice: 2.3456 },
           { itemId: 'item-two-id', quantity: 2, unitPrice: 10.1256 },
         ],
-        documents: [{ type: 'WAYBILL', number: 'ТН-41' }],
+        documents: [
+          {
+            type: 'WAYBILL',
+            number: 'ТН-41',
+            documentDate: '2026-12-22',
+          },
+        ],
       },
       operatorId,
     );
@@ -797,7 +853,11 @@ describe('StockService', () => {
           },
           documents: {
             create: [
-              expect.objectContaining({ type: 'WAYBILL', number: 'ТН-41' }),
+              expect.objectContaining({
+                type: 'WAYBILL',
+                number: 'ТН-41',
+                documentDate: new Date('2026-12-22T00:00:00.000Z'),
+              }),
             ],
           },
         }),
@@ -1188,7 +1248,13 @@ describe('StockService', () => {
         buyerId: 'buyer-id',
         warehouseId: 'warehouse-id',
         lines: [{ itemId: 'item-id', quantity: 2, unitPrice: 10 }],
-        documents: [{ type: 'WAYBILL', number: 'ТН-42' }],
+        documents: [
+          {
+            type: 'WAYBILL',
+            number: 'ТН-42',
+            documentDate: '2026-12-24',
+          },
+        ],
       },
       operatorId,
     );

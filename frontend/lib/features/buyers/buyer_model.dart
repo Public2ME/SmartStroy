@@ -13,6 +13,7 @@ class BuyerRecord {
     required this.bankName,
     required this.bankAccount,
     required this.bankBic,
+    required this.isActive,
   });
 
   factory BuyerRecord.fromJson(BuyerJson json) => BuyerRecord(
@@ -27,6 +28,7 @@ class BuyerRecord {
     bankName: json['bankName']?.toString() ?? '',
     bankAccount: json['bankAccount']?.toString() ?? '',
     bankBic: json['bankBic']?.toString() ?? '',
+    isActive: json['isActive'] != false,
   );
 
   final String id;
@@ -40,4 +42,5 @@ class BuyerRecord {
   final String bankName;
   final String bankAccount;
   final String bankBic;
+  final bool isActive;
 }

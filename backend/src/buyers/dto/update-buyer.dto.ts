@@ -3,6 +3,7 @@ import {
   IsIn,
   IsOptional,
   IsString,
+  IsBoolean,
   MaxLength,
   MinLength,
   ValidateIf,
@@ -25,6 +26,10 @@ export class UpdateBuyerDto {
   @IsOptional()
   @IsIn(buyerCountries)
   registrationCountry?: (typeof buyerCountries)[number];
+
+  @IsOptional()
+  @IsBoolean()
+  isActive?: boolean;
 
   @IsOptional()
   @IsString()

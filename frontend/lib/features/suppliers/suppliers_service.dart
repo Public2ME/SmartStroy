@@ -19,6 +19,17 @@ class SuppliersService {
         .toList();
   }
 
+  Future<List<SupplierRecord>> listArchive() async {
+    final response = await _authService.apiRequest('GET', '/suppliers/archive');
+    if (response is! List) {
+      throw const FormatException('Некорректный ответ архива поставщиков.');
+    }
+    return response
+        .whereType<Map<String, dynamic>>()
+        .map(SupplierRecord.fromJson)
+        .toList();
+  }
+
   Future<void> create(Map<String, Object?> data) async {
     await _authService.apiRequest('POST', '/suppliers', body: data);
   }
@@ -35,6 +46,13 @@ class SuppliersService {
     await _authService.apiRequest(
       'DELETE',
       '/suppliers/${Uri.encodeComponent(id)}',
+    );
+  }
+
+  Future<void> restore(String id) async {
+    await _authService.apiRequest(
+      'POST',
+      '/suppliers/${Uri.encodeComponent(id)}/restore',
     );
   }
 }

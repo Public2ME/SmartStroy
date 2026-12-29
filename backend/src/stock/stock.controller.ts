@@ -27,6 +27,7 @@ import { CreateStockIssueDto } from './dto/create-stock-issue.dto.js';
 import {
   ConfirmStockShipmentDto,
   CreateStockShipmentDto,
+  UpdateShipmentTtnDetailsDto,
 } from './dto/create-stock-shipment.dto.js';
 import { CreateStockReceiptDto } from './dto/create-stock-receipt.dto.js';
 import { CreateStockWarehouseDto } from './dto/create-stock-warehouse.dto.js';
@@ -288,6 +289,15 @@ export class StockController {
     @Body() body: UpdateStockShipmentPricingDto,
   ) {
     return this.stock.priceShipment(id, body);
+  }
+
+  @Patch('shipments/:id/ttn-details')
+  @RequireStockPermission(['stock:operate', 'stock:shipment:manage'])
+  updateShipmentTtnDetails(
+    @Param('id', ParseUUIDPipe) id: string,
+    @Body() body: UpdateShipmentTtnDetailsDto,
+  ) {
+    return this.stock.updateShipmentTtnDetails(id, body);
   }
 
   @Patch('shipments/:id')

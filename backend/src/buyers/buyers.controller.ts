@@ -29,6 +29,11 @@ export class BuyersController {
     return this.buyers.list();
   }
 
+  @Get('archive')
+  listArchive() {
+    return this.buyers.listArchive();
+  }
+
   @Post()
   @RequireBuyerPermission('buyer:write')
   create(@Body() body: CreateBuyerDto) {
@@ -45,5 +50,11 @@ export class BuyersController {
   @RequireBuyerPermission('buyer:write')
   remove(@Param('id', ParseUUIDPipe) id: string) {
     return this.buyers.remove(id);
+  }
+
+  @Post(':id/restore')
+  @RequireBuyerPermission('buyer:write')
+  restore(@Param('id', ParseUUIDPipe) id: string) {
+    return this.buyers.restore(id);
   }
 }

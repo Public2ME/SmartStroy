@@ -14,6 +14,9 @@ class _SupplierColors {
   static const amber500 = Color(0xFFF59E0B);
   static const blue700 = Color(0xFF1D4ED8);
   static const rose700 = Color(0xFFBE123C);
+  static const green700 = Color(0xFF15803D);
+  static const blue600 = Color(0xFF2563EB);
+  static const violet700 = Color(0xFF6D28D9);
 }
 
 class SuppliersPage extends StatefulWidget {
@@ -34,8 +37,14 @@ class _SuppliersPageState extends State<SuppliersPage> {
   late final _service = SuppliersService(widget.authService);
   final _searchController = TextEditingController();
   List<SupplierRecord> _suppliers = [];
+  List<SupplierRecord> _archivedSuppliers = [];
   bool _isLoading = true;
   Object? _loadError;
+  bool _showArchive = false;
+  String _countryFilter = 'all';
+  String _statusFilter = 'all';
+  int _pageIndex = 0;
+  int _pageSize = 25;
 
   @override
   void initState() {
@@ -55,7 +64,12 @@ class _SuppliersPageState extends State<SuppliersPage> {
       _loadError = null;
     });
     try {
-      _suppliers = await _service.list();
+      final result = await Future.wait([
+        _service.list(),
+        _service.listArchive(),
+      ]);
+      _suppliers = result[0];
+      _archivedSuppliers = result[1];
     } catch (error) {
       _loadError = error;
     } finally {
@@ -82,21 +96,39 @@ class _SuppliersPageState extends State<SuppliersPage> {
   @override
   Widget build(BuildContext context) {
     final query = _searchController.text.trim().toLowerCase();
-    final suppliers = _suppliers.where((supplier) {
-      if (query.isEmpty) return true;
-      return [
-        supplier.name,
-        supplier.taxId,
-        supplier.registrationCountry,
-        supplier.address,
-        supplier.contactPerson,
-        supplier.email,
-        supplier.phone,
-        supplier.bankName,
-        supplier.bankAccount,
-        supplier.bankBic,
-      ].join(' ').toLowerCase().contains(query);
+    final source = _showArchive ? _archivedSuppliers : _suppliers;
+    final filteredSuppliers = source.where((supplier) {
+      final matchesSearch =
+          query.isEmpty ||
+          [
+            supplier.name,
+            supplier.taxId,
+            supplier.registrationCountry,
+            supplier.address,
+            supplier.contactPerson,
+            supplier.email,
+            supplier.phone,
+            supplier.bankName,
+            supplier.bankAccount,
+            supplier.bankBic,
+          ].join(' ').toLowerCase().contains(query);
+      final matchesCountry =
+          _countryFilter == 'all' ||
+          supplier.registrationCountry == _countryFilter;
+      final matchesStatus =
+          _showArchive ||
+          _statusFilter == 'all' ||
+          (_statusFilter == 'active' ? supplier.isActive : !supplier.isActive);
+      return matchesSearch && matchesCountry && matchesStatus;
     }).toList();
+    final pageCount = filteredSuppliers.isEmpty
+        ? 1
+        : (filteredSuppliers.length / _pageSize).ceil();
+    if (_pageIndex >= pageCount) _pageIndex = pageCount - 1;
+    final pageSuppliers = filteredSuppliers
+        .skip(_pageIndex * _pageSize)
+        .take(_pageSize)
+        .toList();
 
     return Column(
       children: [
@@ -128,12 +160,39 @@ class _SuppliersPageState extends State<SuppliersPage> {
                   child: ListView(
                     padding: const EdgeInsets.all(20),
                     children: [
-                      _toolbar(suppliers.length),
+                      if (!_showArchive) ...[
+                        _summaryCards(),
+                        const SizedBox(height: 14),
+                      ],
+                      _tabs(),
+                      const SizedBox(height: 12),
+                      _toolbar(filteredSuppliers.length),
                       const SizedBox(height: 12),
                       LayoutBuilder(
-                        builder: (context, constraints) => _directoryTable(
-                          suppliers,
-                          compact: constraints.maxWidth < 700,
+                        builder: (context, constraints) => Theme(
+                          data: Theme.of(context).copyWith(
+                            dataTableTheme: DataTableThemeData(
+                              headingRowColor: const WidgetStatePropertyAll(
+                                _SupplierColors.slate800,
+                              ),
+                              headingTextStyle: const TextStyle(
+                                color: Colors.white,
+                                fontWeight: FontWeight.w700,
+                              ),
+                              dataTextStyle: const TextStyle(
+                                color: _SupplierColors.slate700,
+                                fontSize: 13,
+                              ),
+                              dividerThickness: 1,
+                              horizontalMargin: 16,
+                              columnSpacing: 24,
+                            ),
+                          ),
+                          child: _directoryTable(
+                            pageSuppliers,
+                            totalCount: filteredSuppliers.length,
+                            compact: constraints.maxWidth < 700,
+                          ),
                         ),
                       ),
                     ],
@@ -213,6 +272,125 @@ class _SuppliersPageState extends State<SuppliersPage> {
     ),
   );
 
+  Widget _summaryCards() {
+    final activeCount = _suppliers
+        .where((supplier) => supplier.isActive)
+        .length;
+    final inactiveCount = _suppliers.length - activeCount;
+    final residentCount = _suppliers
+        .where((supplier) => supplier.registrationCountry == 'RB')
+        .length;
+    final foreignCount = _suppliers.length - residentCount;
+    return Wrap(
+      spacing: 12,
+      runSpacing: 12,
+      children: [
+        _summaryCard(
+          'Всего поставщиков',
+          _suppliers.length,
+          Icons.groups_outlined,
+          _SupplierColors.blue600,
+        ),
+        _summaryCard(
+          'Активные',
+          activeCount,
+          Icons.check_circle_outline,
+          _SupplierColors.green700,
+        ),
+        _summaryCard(
+          'Неактивные',
+          inactiveCount,
+          Icons.pause_circle_outline,
+          _SupplierColors.rose700,
+        ),
+        _summaryCard(
+          'Резиденты РБ',
+          residentCount,
+          Icons.account_balance_outlined,
+          _SupplierColors.violet700,
+        ),
+        _summaryCard(
+          'Иностранные',
+          foreignCount,
+          Icons.language,
+          _SupplierColors.blue600,
+        ),
+      ],
+    );
+  }
+
+  Widget _summaryCard(String label, int value, IconData icon, Color color) =>
+      SizedBox(
+        width: 205,
+        child: Card(
+          child: Padding(
+            padding: const EdgeInsets.all(14),
+            child: Row(
+              children: [
+                Container(
+                  width: 40,
+                  height: 40,
+                  decoration: BoxDecoration(
+                    color: color.withValues(alpha: 0.1),
+                    borderRadius: BorderRadius.circular(10),
+                  ),
+                  child: Icon(icon, color: color),
+                ),
+                const SizedBox(width: 12),
+                Expanded(
+                  child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: [
+                      Text(
+                        label,
+                        maxLines: 1,
+                        overflow: TextOverflow.ellipsis,
+                        style: const TextStyle(
+                          color: _SupplierColors.slate600,
+                          fontSize: 12,
+                        ),
+                      ),
+                      Text(
+                        '$value',
+                        style: const TextStyle(
+                          color: _SupplierColors.slate900,
+                          fontSize: 20,
+                          fontWeight: FontWeight.w700,
+                        ),
+                      ),
+                    ],
+                  ),
+                ),
+              ],
+            ),
+          ),
+        ),
+      );
+
+  Widget _tabs() => Wrap(
+    spacing: 8,
+    children: [
+      ChoiceChip(
+        avatar: const Icon(Icons.people_outline, size: 18),
+        label: const Text('Поставщики'),
+        selected: !_showArchive,
+        onSelected: (_) => setState(() {
+          _showArchive = false;
+          _pageIndex = 0;
+        }),
+      ),
+      ChoiceChip(
+        avatar: const Icon(Icons.archive_outlined, size: 18),
+        label: Text('Архив (${_archivedSuppliers.length})'),
+        selected: _showArchive,
+        onSelected: (_) => setState(() {
+          _showArchive = true;
+          _pageIndex = 0;
+        }),
+      ),
+    ],
+  );
+
   Widget _toolbar(int count) => Card(
     color: _SupplierColors.slate100,
     child: Padding(
@@ -223,24 +401,65 @@ class _SuppliersPageState extends State<SuppliersPage> {
         crossAxisAlignment: WrapCrossAlignment.center,
         children: [
           SizedBox(
-            width: 360,
+            width: 330,
             child: TextField(
+              key: const ValueKey('supplier-search'),
               controller: _searchController,
               decoration: const InputDecoration(
-                labelText: 'Поиск по наименованию и контактам',
+                hintText: 'Поиск: название, УНП/ИНН, контакты...',
                 prefixIcon: Icon(Icons.search),
                 isDense: true,
               ),
-              onChanged: (_) => setState(() {}),
+              onChanged: (_) => setState(() => _pageIndex = 0),
             ),
           ),
-          Text(
-            'Записей: $count',
-            style: const TextStyle(
-              color: _SupplierColors.slate600,
-              fontWeight: FontWeight.w600,
+          SizedBox(
+            width: 170,
+            child: DropdownButtonFormField<String>(
+              key: const ValueKey('supplier-country-filter'),
+              initialValue: _countryFilter,
+              isExpanded: true,
+              decoration: const InputDecoration(
+                labelText: 'Страна регистрации',
+                isDense: true,
+              ),
+              items: const [
+                DropdownMenuItem(value: 'all', child: Text('Все страны')),
+                DropdownMenuItem(value: 'RB', child: Text('Резиденты РБ')),
+                DropdownMenuItem(value: 'RU', child: Text('Иностранные')),
+              ],
+              onChanged: (value) => setState(() {
+                _countryFilter = value ?? 'all';
+                _pageIndex = 0;
+              }),
             ),
           ),
+          if (!_showArchive)
+            SizedBox(
+              width: 145,
+              child: DropdownButtonFormField<String>(
+                key: const ValueKey('supplier-status-filter'),
+                initialValue: _statusFilter,
+                isExpanded: true,
+                decoration: const InputDecoration(
+                  labelText: 'Статус',
+                  isDense: true,
+                ),
+                items: const [
+                  DropdownMenuItem(value: 'all', child: Text('Все статусы')),
+                  DropdownMenuItem(value: 'active', child: Text('Активные')),
+                  DropdownMenuItem(
+                    value: 'inactive',
+                    child: Text('Неактивные'),
+                  ),
+                ],
+                onChanged: (value) => setState(() {
+                  _statusFilter = value ?? 'all';
+                  _pageIndex = 0;
+                }),
+              ),
+            ),
+          Text('Записей: $count'),
           if (widget.canWrite)
             FilledButton.icon(
               style: FilledButton.styleFrom(
@@ -258,32 +477,21 @@ class _SuppliersPageState extends State<SuppliersPage> {
 
   Widget _directoryTable(
     List<SupplierRecord> suppliers, {
+    required int totalCount,
     required bool compact,
   }) => Card(
     clipBehavior: Clip.antiAlias,
     child: Column(
       crossAxisAlignment: CrossAxisAlignment.start,
       children: [
-        Container(
-          width: double.infinity,
-          color: _SupplierColors.slate100,
-          padding: const EdgeInsets.fromLTRB(16, 14, 16, 12),
-          child: Text(
-            'ПОСТАВЩИКИ',
-            style: Theme.of(context).textTheme.titleSmall?.copyWith(
-              color: _SupplierColors.slate800,
-              fontWeight: FontWeight.w800,
-              letterSpacing: 0.6,
-            ),
-          ),
-        ),
-        const Divider(height: 1),
         if (suppliers.isEmpty)
           Padding(
             padding: const EdgeInsets.all(24),
             child: Center(
               child: Text(
-                _searchController.text.isEmpty
+                _showArchive
+                    ? 'В архиве пока нет поставщиков.'
+                    : totalCount == 0 && _searchController.text.isEmpty
                     ? 'Список пока пуст.'
                     : 'Поставщики не найдены.',
               ),
@@ -308,14 +516,11 @@ class _SuppliersPageState extends State<SuppliersPage> {
               columns: [
                 const DataColumn(label: Text('Наименование')),
                 const DataColumn(label: Text('УНП / ИНН')),
-                const DataColumn(label: Text('Страна регистрации')),
+                const DataColumn(label: Text('Страна')),
                 const DataColumn(label: Text('Адрес')),
                 const DataColumn(label: Text('Контактное лицо')),
-                const DataColumn(label: Text('Почта')),
-                const DataColumn(label: Text('Телефон')),
-                const DataColumn(label: Text('Банк')),
-                const DataColumn(label: Text('IBAN / счет')),
-                const DataColumn(label: Text('БИК / SWIFT')),
+                const DataColumn(label: Text('Контакты')),
+                const DataColumn(label: Text('Статус')),
                 if (widget.canWrite) const DataColumn(label: Text('Действия')),
               ],
               rows: [
@@ -324,42 +529,59 @@ class _SuppliersPageState extends State<SuppliersPage> {
                     cells: [
                       DataCell(
                         SizedBox(
-                          width: 200,
-                          child: Text(
-                            supplier.name,
-                            style: const TextStyle(
-                              fontWeight: FontWeight.w700,
-                              color: _SupplierColors.slate900,
+                          width: 210,
+                          child: InkWell(
+                            onTap: () => _showDetails(supplier),
+                            child: Text(
+                              supplier.name,
+                              maxLines: 2,
+                              overflow: TextOverflow.ellipsis,
+                              style: const TextStyle(
+                                fontWeight: FontWeight.w700,
+                                color: _SupplierColors.slate900,
+                                decoration: TextDecoration.underline,
+                                decorationColor: _SupplierColors.slate600,
+                              ),
                             ),
                           ),
                         ),
                       ),
                       DataCell(_textOrDash(supplier.taxId)),
                       DataCell(_CountryTag(code: supplier.registrationCountry)),
-                      DataCell(_constrained(supplier.address, 240)),
-                      DataCell(_textOrDash(supplier.contactPerson)),
-                      DataCell(_textOrDash(supplier.email)),
-                      DataCell(_textOrDash(supplier.phone)),
-                      DataCell(_constrained(supplier.bankName, 180)),
-                      DataCell(_constrained(supplier.bankAccount, 220)),
-                      DataCell(_textOrDash(supplier.bankBic)),
+                      DataCell(_constrained(supplier.address, 180)),
+                      DataCell(_constrained(supplier.contactPerson, 150)),
+                      DataCell(_contactCell(supplier)),
+                      DataCell(_statusTag(supplier)),
                       if (widget.canWrite)
                         DataCell(
                           Row(
                             mainAxisSize: MainAxisSize.min,
                             children: [
-                              IconButton(
-                                tooltip: 'Редактировать',
-                                onPressed: () =>
-                                    _editSupplier(supplier: supplier),
-                                icon: const Icon(Icons.edit_outlined),
-                              ),
-                              IconButton(
-                                tooltip: 'Удалить',
-                                color: _SupplierColors.rose700,
-                                onPressed: () => _deleteSupplier(supplier),
-                                icon: const Icon(Icons.delete_outline),
-                              ),
+                              if (_showArchive)
+                                IconButton(
+                                  tooltip: 'Восстановить',
+                                  onPressed: () => _restoreSupplier(supplier),
+                                  icon: const Icon(Icons.unarchive_outlined),
+                                )
+                              else ...[
+                                IconButton(
+                                  tooltip: 'Редактировать',
+                                  onPressed: () =>
+                                      _editSupplier(supplier: supplier),
+                                  icon: const Icon(Icons.edit_outlined),
+                                ),
+                                IconButton(
+                                  tooltip: 'Копировать',
+                                  onPressed: () => _copySupplier(supplier),
+                                  icon: const Icon(Icons.copy_outlined),
+                                ),
+                                IconButton(
+                                  tooltip: 'Удалить',
+                                  color: _SupplierColors.rose700,
+                                  onPressed: () => _deleteSupplier(supplier),
+                                  icon: const Icon(Icons.delete_outline),
+                                ),
+                              ],
                             ],
                           ),
                         ),
@@ -368,9 +590,115 @@ class _SuppliersPageState extends State<SuppliersPage> {
               ],
             ),
           ),
+        const Divider(height: 1),
+        _pagination(totalCount),
       ],
     ),
   );
+
+  Widget _contactCell(SupplierRecord supplier) => SizedBox(
+    width: 190,
+    child: Column(
+      crossAxisAlignment: CrossAxisAlignment.start,
+      mainAxisSize: MainAxisSize.min,
+      children: [
+        if (supplier.email.isNotEmpty)
+          _contactLine(Icons.mail_outline, supplier.email),
+        if (supplier.phone.isNotEmpty)
+          _contactLine(Icons.call_outlined, supplier.phone),
+        if (supplier.email.isEmpty && supplier.phone.isEmpty) const Text('—'),
+      ],
+    ),
+  );
+
+  Widget _contactLine(IconData icon, String value) => Padding(
+    padding: const EdgeInsets.symmetric(vertical: 2),
+    child: Row(
+      children: [
+        Icon(icon, size: 15, color: _SupplierColors.slate600),
+        const SizedBox(width: 6),
+        Expanded(
+          child: Text(value, maxLines: 1, overflow: TextOverflow.ellipsis),
+        ),
+      ],
+    ),
+  );
+
+  Widget _statusTag(SupplierRecord supplier) {
+    final archived = _showArchive;
+    final color = archived
+        ? _SupplierColors.slate600
+        : supplier.isActive
+        ? _SupplierColors.green700
+        : _SupplierColors.rose700;
+    return Container(
+      padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 5),
+      decoration: BoxDecoration(
+        color: color.withValues(alpha: 0.1),
+        borderRadius: BorderRadius.circular(18),
+      ),
+      child: Text(
+        archived
+            ? 'Архив'
+            : supplier.isActive
+            ? 'Активный'
+            : 'Неактивный',
+        style: TextStyle(color: color, fontWeight: FontWeight.w600),
+      ),
+    );
+  }
+
+  Widget _pagination(int totalCount) {
+    final first = totalCount == 0 ? 0 : _pageIndex * _pageSize + 1;
+    final last = ((_pageIndex + 1) * _pageSize).clamp(0, totalCount);
+    final pageCount = totalCount == 0 ? 1 : (totalCount / _pageSize).ceil();
+    return Padding(
+      padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 8),
+      child: Wrap(
+        spacing: 10,
+        runSpacing: 8,
+        crossAxisAlignment: WrapCrossAlignment.center,
+        children: [
+          const Text('Показывать по:'),
+          SizedBox(
+            width: 84,
+            child: DropdownButtonFormField<int>(
+              key: const ValueKey('supplier-page-size'),
+              initialValue: _pageSize,
+              isExpanded: true,
+              decoration: const InputDecoration(isDense: true),
+              items: const [
+                DropdownMenuItem(value: 10, child: Text('10')),
+                DropdownMenuItem(value: 25, child: Text('25')),
+                DropdownMenuItem(value: 50, child: Text('50')),
+                DropdownMenuItem(value: 100, child: Text('100')),
+              ],
+              onChanged: (value) => setState(() {
+                _pageSize = value ?? 25;
+                _pageIndex = 0;
+              }),
+            ),
+          ),
+          Text('$first–$last из $totalCount'),
+          IconButton(
+            tooltip: 'Предыдущая страница',
+            onPressed: _pageIndex > 0
+                ? () => setState(() => _pageIndex--)
+                : null,
+            icon: const Icon(Icons.chevron_left),
+          ),
+          Text('${_pageIndex + 1} / $pageCount'),
+          IconButton(
+            tooltip: 'Следующая страница',
+            onPressed: _pageIndex + 1 < pageCount
+                ? () => setState(() => _pageIndex++)
+                : null,
+            icon: const Icon(Icons.chevron_right),
+          ),
+        ],
+      ),
+    );
+  }
 
   Widget _supplierCard(SupplierRecord supplier) => Card(
     margin: EdgeInsets.zero,
@@ -384,31 +712,51 @@ class _SuppliersPageState extends State<SuppliersPage> {
             crossAxisAlignment: CrossAxisAlignment.start,
             children: [
               Expanded(
-                child: Text(
-                  supplier.name,
-                  maxLines: 2,
-                  overflow: TextOverflow.ellipsis,
-                  style: const TextStyle(
-                    color: _SupplierColors.slate900,
-                    fontSize: 16,
-                    fontWeight: FontWeight.w700,
+                child: InkWell(
+                  onTap: () => _showDetails(supplier),
+                  child: Text(
+                    supplier.name,
+                    maxLines: 2,
+                    overflow: TextOverflow.ellipsis,
+                    style: const TextStyle(
+                      color: _SupplierColors.slate900,
+                      fontSize: 16,
+                      fontWeight: FontWeight.w700,
+                      decoration: TextDecoration.underline,
+                    ),
                   ),
                 ),
               ),
+              _statusTag(supplier),
               if (widget.canWrite) ...[
-                IconButton(
-                  tooltip: 'Редактировать',
-                  visualDensity: VisualDensity.compact,
-                  onPressed: () => _editSupplier(supplier: supplier),
-                  icon: const Icon(Icons.edit_outlined),
-                ),
-                IconButton(
-                  tooltip: 'Удалить',
-                  color: _SupplierColors.rose700,
-                  visualDensity: VisualDensity.compact,
-                  onPressed: () => _deleteSupplier(supplier),
-                  icon: const Icon(Icons.delete_outline),
-                ),
+                if (_showArchive)
+                  IconButton(
+                    tooltip: 'Восстановить',
+                    visualDensity: VisualDensity.compact,
+                    onPressed: () => _restoreSupplier(supplier),
+                    icon: const Icon(Icons.unarchive_outlined),
+                  )
+                else ...[
+                  IconButton(
+                    tooltip: 'Редактировать',
+                    visualDensity: VisualDensity.compact,
+                    onPressed: () => _editSupplier(supplier: supplier),
+                    icon: const Icon(Icons.edit_outlined),
+                  ),
+                  IconButton(
+                    tooltip: 'Копировать',
+                    visualDensity: VisualDensity.compact,
+                    onPressed: () => _copySupplier(supplier),
+                    icon: const Icon(Icons.copy_outlined),
+                  ),
+                  IconButton(
+                    tooltip: 'Удалить',
+                    color: _SupplierColors.rose700,
+                    visualDensity: VisualDensity.compact,
+                    onPressed: () => _deleteSupplier(supplier),
+                    icon: const Icon(Icons.delete_outline),
+                  ),
+                ],
               ],
             ],
           ),
@@ -483,13 +831,35 @@ class _SuppliersPageState extends State<SuppliersPage> {
     );
   }
 
+  Future<void> _copySupplier(SupplierRecord supplier) async {
+    final data = await showDialog<Map<String, Object?>>(
+      context: context,
+      builder: (context) => _SupplierFormDialog(copyFrom: supplier),
+    );
+    if (data == null) return;
+    await _run(() => _service.create(data));
+  }
+
+  Future<void> _restoreSupplier(SupplierRecord supplier) async {
+    await _run(() => _service.restore(supplier.id));
+  }
+
+  Future<void> _showDetails(SupplierRecord supplier) async {
+    await showDialog<void>(
+      context: context,
+      barrierColor: Colors.black54,
+      builder: (context) =>
+          _SupplierDetailsPanel(supplier: supplier, isArchived: _showArchive),
+    );
+  }
+
   Future<void> _deleteSupplier(SupplierRecord supplier) async {
     final confirmed = await showDialog<bool>(
       context: context,
       builder: (context) => AlertDialog(
         title: const Text('Удалить поставщика?'),
         content: Text(
-          '«${supplier.name}» будет скрыт из справочника. Запись останется в базе.',
+          '«${supplier.name}» будет перемещен в архив. Запись останется в базе, ее можно будет восстановить.',
         ),
         actions: [
           TextButton(
@@ -510,6 +880,178 @@ class _SuppliersPageState extends State<SuppliersPage> {
       await _run(() => _service.delete(supplier.id));
     }
   }
+}
+
+class _SupplierDetailsPanel extends StatelessWidget {
+  const _SupplierDetailsPanel({
+    required this.supplier,
+    required this.isArchived,
+  });
+
+  final SupplierRecord supplier;
+  final bool isArchived;
+
+  @override
+  Widget build(BuildContext context) {
+    final size = MediaQuery.sizeOf(context);
+    final isBelarus = supplier.registrationCountry == 'RB';
+    return Dialog(
+      alignment: Alignment.centerRight,
+      insetPadding: EdgeInsets.zero,
+      clipBehavior: Clip.antiAlias,
+      child: SizedBox(
+        width: size.width < 560 ? size.width : 520,
+        height: size.height,
+        child: Column(
+          children: [
+            Padding(
+              padding: const EdgeInsets.fromLTRB(22, 18, 12, 16),
+              child: Row(
+                children: [
+                  const Icon(
+                    Icons.business_outlined,
+                    color: _SupplierColors.blue700,
+                  ),
+                  const SizedBox(width: 12),
+                  const Expanded(
+                    child: Text(
+                      'Карточка поставщика',
+                      style: TextStyle(
+                        fontSize: 18,
+                        fontWeight: FontWeight.w700,
+                      ),
+                    ),
+                  ),
+                  IconButton(
+                    tooltip: 'Закрыть',
+                    onPressed: () => Navigator.pop(context),
+                    icon: const Icon(Icons.close),
+                  ),
+                ],
+              ),
+            ),
+            const Divider(height: 1),
+            Expanded(
+              child: ListView(
+                padding: const EdgeInsets.all(22),
+                children: [
+                  Text(
+                    supplier.name,
+                    style: Theme.of(context).textTheme.headlineSmall?.copyWith(
+                      color: _SupplierColors.slate900,
+                      fontWeight: FontWeight.w700,
+                    ),
+                  ),
+                  const SizedBox(height: 10),
+                  Row(
+                    children: [
+                      Container(
+                        padding: const EdgeInsets.symmetric(
+                          horizontal: 10,
+                          vertical: 5,
+                        ),
+                        decoration: BoxDecoration(
+                          color: isBelarus
+                              ? const Color(0xFFFFF1F2)
+                              : const Color(0xFFEFF6FF),
+                          borderRadius: BorderRadius.circular(20),
+                        ),
+                        child: Text(isBelarus ? 'РБ' : 'РФ'),
+                      ),
+                      const SizedBox(width: 8),
+                      Container(
+                        padding: const EdgeInsets.symmetric(
+                          horizontal: 10,
+                          vertical: 5,
+                        ),
+                        decoration: BoxDecoration(
+                          color: isArchived
+                              ? const Color(0xFFE2E8F0)
+                              : supplier.isActive
+                              ? const Color(0xFFDCFCE7)
+                              : const Color(0xFFFFE4E6),
+                          borderRadius: BorderRadius.circular(20),
+                        ),
+                        child: Text(
+                          isArchived
+                              ? 'В архиве'
+                              : supplier.isActive
+                              ? 'Активный'
+                              : 'Неактивный',
+                          style: TextStyle(
+                            color: isArchived
+                                ? _SupplierColors.slate600
+                                : supplier.isActive
+                                ? _SupplierColors.green700
+                                : _SupplierColors.rose700,
+                            fontWeight: FontWeight.w600,
+                          ),
+                        ),
+                      ),
+                    ],
+                  ),
+                  const SizedBox(height: 20),
+                  _section('Основная информация', [
+                    ('УНП / ИНН', supplier.taxId),
+                    (
+                      'Страна регистрации',
+                      isBelarus ? 'Республика Беларусь' : 'Россия',
+                    ),
+                    ('Адрес', supplier.address),
+                    ('Контактное лицо', supplier.contactPerson),
+                  ]),
+                  const SizedBox(height: 18),
+                  _section('Контакты', [
+                    ('Электронная почта', supplier.email),
+                    ('Телефон', supplier.phone),
+                  ]),
+                  const SizedBox(height: 18),
+                  _section('Банковские реквизиты', [
+                    ('Банк', supplier.bankName),
+                    ('IBAN / расчетный счет', supplier.bankAccount),
+                    ('БИК / SWIFT', supplier.bankBic),
+                  ]),
+                ],
+              ),
+            ),
+          ],
+        ),
+      ),
+    );
+  }
+
+  static Widget _section(String title, List<(String, String)> entries) =>
+      Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          Text(
+            title,
+            style: const TextStyle(
+              color: _SupplierColors.slate800,
+              fontSize: 14,
+              fontWeight: FontWeight.w700,
+            ),
+          ),
+          const Divider(),
+          for (final (label, value) in entries)
+            Padding(
+              padding: const EdgeInsets.symmetric(vertical: 7),
+              child: Row(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  SizedBox(
+                    width: 170,
+                    child: Text(
+                      label,
+                      style: const TextStyle(color: _SupplierColors.slate600),
+                    ),
+                  ),
+                  Expanded(child: Text(value.isEmpty ? '—' : value)),
+                ],
+              ),
+            ),
+        ],
+      );
 }
 
 class _CountryTag extends StatelessWidget {
@@ -536,9 +1078,10 @@ class _CountryTag extends StatelessWidget {
 }
 
 class _SupplierFormDialog extends StatefulWidget {
-  const _SupplierFormDialog({this.supplier});
+  const _SupplierFormDialog({this.supplier, this.copyFrom});
 
   final SupplierRecord? supplier;
+  final SupplierRecord? copyFrom;
 
   @override
   State<_SupplierFormDialog> createState() => _SupplierFormDialogState();
@@ -546,26 +1089,25 @@ class _SupplierFormDialog extends StatefulWidget {
 
 class _SupplierFormDialogState extends State<_SupplierFormDialog> {
   final _formKey = GlobalKey<FormState>();
-  late final _name = TextEditingController(text: widget.supplier?.name ?? '');
-  late final _taxId = TextEditingController(text: widget.supplier?.taxId ?? '');
-  late final _address = TextEditingController(
-    text: widget.supplier?.address ?? '',
+  SupplierRecord? get _source => widget.supplier ?? widget.copyFrom;
+
+  late final _name = TextEditingController(text: _source?.name ?? '');
+  late final _taxId = TextEditingController(
+    text: widget.copyFrom == null ? widget.supplier?.taxId ?? '' : '',
   );
+  late final _address = TextEditingController(text: _source?.address ?? '');
   late final _contact = TextEditingController(
-    text: widget.supplier?.contactPerson ?? '',
+    text: _source?.contactPerson ?? '',
   );
-  late final _email = TextEditingController(text: widget.supplier?.email ?? '');
-  late final _phone = TextEditingController(text: widget.supplier?.phone ?? '');
-  late final _bankName = TextEditingController(
-    text: widget.supplier?.bankName ?? '',
-  );
+  late final _email = TextEditingController(text: _source?.email ?? '');
+  late final _phone = TextEditingController(text: _source?.phone ?? '');
+  late final _bankName = TextEditingController(text: _source?.bankName ?? '');
   late final _bankAccount = TextEditingController(
-    text: widget.supplier?.bankAccount ?? '',
+    text: _source?.bankAccount ?? '',
   );
-  late final _bankBic = TextEditingController(
-    text: widget.supplier?.bankBic ?? '',
-  );
-  late String _country = widget.supplier?.registrationCountry ?? 'RB';
+  late final _bankBic = TextEditingController(text: _source?.bankBic ?? '');
+  late String _country = _source?.registrationCountry ?? 'RB';
+  late bool _isActive = _source?.isActive ?? true;
 
   @override
   void dispose() {
@@ -584,7 +1126,11 @@ class _SupplierFormDialogState extends State<_SupplierFormDialog> {
   @override
   Widget build(BuildContext context) => AlertDialog(
     title: Text(
-      widget.supplier == null ? 'Новый поставщик' : 'Редактирование поставщика',
+      widget.supplier != null
+          ? 'Редактирование поставщика'
+          : widget.copyFrom != null
+          ? 'Копирование поставщика'
+          : 'Новый поставщик',
     ),
     content: SizedBox(
       width: 540,
@@ -598,6 +1144,7 @@ class _SupplierFormDialogState extends State<_SupplierFormDialog> {
               _field(_taxId, 'УНП / ИНН'),
               DropdownButtonFormField<String>(
                 initialValue: _country,
+                isExpanded: true,
                 decoration: const InputDecoration(
                   labelText: 'Страна регистрации',
                 ),
@@ -606,6 +1153,20 @@ class _SupplierFormDialogState extends State<_SupplierFormDialog> {
                   DropdownMenuItem(value: 'RU', child: Text('РФ — Россия')),
                 ],
                 onChanged: (value) => setState(() => _country = value ?? 'RB'),
+              ),
+              DropdownButtonFormField<bool>(
+                initialValue: _isActive,
+                isExpanded: true,
+                decoration: const InputDecoration(
+                  labelText: 'Статус поставщика',
+                ),
+                items: const [
+                  DropdownMenuItem(value: true, child: Text('Активный')),
+                  DropdownMenuItem(value: false, child: Text('Неактивный')),
+                ],
+                onChanged: (value) {
+                  if (value != null) setState(() => _isActive = value);
+                },
               ),
               _field(_address, 'Адрес'),
               _field(_contact, 'Контактное лицо'),
@@ -658,6 +1219,7 @@ class _SupplierFormDialogState extends State<_SupplierFormDialog> {
             'name': _name.text.trim(),
             'taxId': _taxId.text.trim(),
             'registrationCountry': _country,
+            'isActive': _isActive,
             'address': _address.text.trim(),
             'contactPerson': _contact.text.trim(),
             'email': _email.text.trim(),

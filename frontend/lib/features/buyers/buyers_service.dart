@@ -19,6 +19,17 @@ class BuyersService {
         .toList();
   }
 
+  Future<List<BuyerRecord>> listArchive() async {
+    final response = await _authService.apiRequest('GET', '/buyers/archive');
+    if (response is! List) {
+      throw const FormatException('Некорректный ответ архива покупателей.');
+    }
+    return response
+        .whereType<Map<String, dynamic>>()
+        .map(BuyerRecord.fromJson)
+        .toList();
+  }
+
   Future<void> create(Map<String, Object?> data) async {
     await _authService.apiRequest('POST', '/buyers', body: data);
   }
@@ -47,6 +58,13 @@ class BuyersService {
     await _authService.apiRequest(
       'DELETE',
       '/buyers/${Uri.encodeComponent(id)}',
+    );
+  }
+
+  Future<void> restore(String id) async {
+    await _authService.apiRequest(
+      'POST',
+      '/buyers/${Uri.encodeComponent(id)}/restore',
     );
   }
 }

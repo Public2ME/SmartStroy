@@ -25,6 +25,7 @@ import {
   ConfirmStockShipmentDto,
   CreateStockShipmentDto,
   StockShipmentConfirmationAction,
+  UpdateShipmentTtnDetailsDto,
   UpdateStockShipmentPricingDto,
 } from './dto/create-stock-shipment.dto.js';
 import {
@@ -525,7 +526,7 @@ export class StockService {
 
   listSuppliers() {
     return this.prisma.supplier.findMany({
-      where: { deletedAt: null },
+      where: { deletedAt: null, isActive: true },
       orderBy: { name: 'asc' },
       select: { id: true, name: true },
     });
@@ -1044,7 +1045,7 @@ export class StockService {
 
   listShipmentBuyers() {
     return this.prisma.buyer.findMany({
-      where: { deletedAt: null },
+      where: { deletedAt: null, isActive: true },
       orderBy: { name: 'asc' },
       select: {
         id: true,
@@ -1066,7 +1067,12 @@ export class StockService {
         lines: { orderBy: { id: 'asc' } },
         documents: { orderBy: [{ documentDate: 'desc' }, { number: 'asc' }] },
         warehouse: {
-          select: { id: true, number: true, storekeeperUserId: true },
+          select: {
+            id: true,
+            number: true,
+            address: true,
+            storekeeperUserId: true,
+          },
         },
       },
     });
@@ -1082,6 +1088,7 @@ export class StockService {
         : {
             ...shipment,
             totalAmount: null,
+            ttnVatAmount: null,
             lines: shipment.lines.map((line) => ({
               ...line,
               unitPrice: null,
@@ -1089,6 +1096,96 @@ export class StockService {
             })),
           },
     );
+  }
+
+  async updateShipmentTtnDetails(
+    id: string,
+    input: UpdateShipmentTtnDetailsDto,
+  ) {
+    if (Object.values(input).every((value) => value === undefined)) {
+      throw new BadRequestException('Укажите реквизиты ТТН-1 для сохранения.');
+    }
+
+    const shipment = await this.prisma.stockShipment.findUnique({
+      where: { id },
+      select: { id: true },
+    });
+    if (!shipment) throw new NotFoundException('Отгрузка не найдена.');
+
+    await this.prisma.stockShipment.update({
+      where: { id },
+      data: {
+        ...(input.ttnNumber === undefined
+          ? {}
+          : { ttnNumber: input.ttnNumber.trim() }),
+        ...(input.ttnShipperName === undefined
+          ? {}
+          : { ttnShipperName: input.ttnShipperName.trim() }),
+        ...(input.ttnShipperTaxId === undefined
+          ? {}
+          : { ttnShipperTaxId: input.ttnShipperTaxId.trim() }),
+        ...(input.ttnShipperAddress === undefined
+          ? {}
+          : { ttnShipperAddress: input.ttnShipperAddress.trim() }),
+        ...(input.ttnPayerName === undefined
+          ? {}
+          : { ttnPayerName: input.ttnPayerName.trim() }),
+        ...(input.ttnPayerAddress === undefined
+          ? {}
+          : { ttnPayerAddress: input.ttnPayerAddress.trim() }),
+        ...(input.ttnCarrierName === undefined
+          ? {}
+          : { ttnCarrierName: input.ttnCarrierName.trim() }),
+        ...(input.ttnCarrierTaxId === undefined
+          ? {}
+          : { ttnCarrierTaxId: input.ttnCarrierTaxId.trim() }),
+        ...(input.ttnCarrierAddress === undefined
+          ? {}
+          : { ttnCarrierAddress: input.ttnCarrierAddress.trim() }),
+        ...(input.ttnLoadingPoint === undefined
+          ? {}
+          : { ttnLoadingPoint: input.ttnLoadingPoint.trim() }),
+        ...(input.ttnUnloadingPoint === undefined
+          ? {}
+          : { ttnUnloadingPoint: input.ttnUnloadingPoint.trim() }),
+        ...(input.vehicleNumber === undefined
+          ? {}
+          : { vehicleNumber: input.vehicleNumber.trim() }),
+        ...(input.driverName === undefined
+          ? {}
+          : { driverName: input.driverName.trim() }),
+        ...(input.ttnTrailerNumber === undefined
+          ? {}
+          : { ttnTrailerNumber: input.ttnTrailerNumber.trim() }),
+        ...(input.ttnTripSheetNumber === undefined
+          ? {}
+          : { ttnTripSheetNumber: input.ttnTripSheetNumber.trim() }),
+        ...(input.ttnBasis === undefined
+          ? {}
+          : { ttnBasis: input.ttnBasis.trim() }),
+        ...(input.ttnPackageCount === undefined
+          ? {}
+          : { ttnPackageCount: input.ttnPackageCount }),
+        ...(input.ttnGrossWeight === undefined
+          ? {}
+          : {
+              ttnGrossWeight:
+                input.ttnGrossWeight === null
+                  ? null
+                  : new Prisma.Decimal(input.ttnGrossWeight),
+            }),
+        ...(input.ttnVatAmount === undefined
+          ? {}
+          : {
+              ttnVatAmount:
+                input.ttnVatAmount === null
+                  ? null
+                  : new Prisma.Decimal(input.ttnVatAmount),
+            }),
+      },
+      select: { id: true },
+    });
+    return { saved: true };
   }
 
   async createShipment(input: CreateStockShipmentDto, userId: string) {
@@ -1497,9 +1594,9 @@ export class StockService {
     const documents = (input.documents ?? []).map((document) => ({
       type: document.type,
       number: document.number.trim(),
-      documentDate: document.documentDate
-        ? new Date(`${document.documentDate.slice(0, 10)}T00:00:00.000Z`)
-        : null,
+      documentDate: new Date(
+        `${document.documentDate.slice(0, 10)}T00:00:00.000Z`,
+      ),
     }));
     const totalAmount =
       lines[0].lineTotal === null

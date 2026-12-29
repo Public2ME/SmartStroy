@@ -174,10 +174,28 @@ class StockShipmentRecord {
     required this.counterpartyAddress,
     required this.counterpartyPhone,
     required this.warehouseNumber,
+    required this.warehouseAddress,
     required this.warehouseStorekeeperUserId,
     required this.storekeeperName,
     required this.vehicleNumber,
     required this.driverName,
+    required this.ttnNumber,
+    required this.ttnShipperName,
+    required this.ttnShipperTaxId,
+    required this.ttnShipperAddress,
+    required this.ttnPayerName,
+    required this.ttnPayerAddress,
+    required this.ttnCarrierName,
+    required this.ttnCarrierTaxId,
+    required this.ttnCarrierAddress,
+    required this.ttnLoadingPoint,
+    required this.ttnUnloadingPoint,
+    required this.ttnTrailerNumber,
+    required this.ttnTripSheetNumber,
+    required this.ttnBasis,
+    required this.ttnPackageCount,
+    required this.ttnGrossWeight,
+    required this.ttnVatAmount,
     required this.currency,
     required this.paymentMethod,
     required this.totalAmount,
@@ -208,11 +226,29 @@ class StockShipmentRecord {
       counterpartyAddress: json['counterpartyAddress']?.toString() ?? '',
       counterpartyPhone: json['counterpartyPhone']?.toString() ?? '',
       warehouseNumber: json['warehouseNumber']?.toString() ?? '',
+      warehouseAddress: warehouse['address']?.toString() ?? '',
       warehouseStorekeeperUserId:
           warehouse['storekeeperUserId']?.toString() ?? '',
       storekeeperName: json['storekeeperName']?.toString() ?? '',
       vehicleNumber: json['vehicleNumber']?.toString() ?? '',
       driverName: json['driverName']?.toString() ?? '',
+      ttnNumber: json['ttnNumber']?.toString() ?? '',
+      ttnShipperName: json['ttnShipperName']?.toString() ?? '',
+      ttnShipperTaxId: json['ttnShipperTaxId']?.toString() ?? '',
+      ttnShipperAddress: json['ttnShipperAddress']?.toString() ?? '',
+      ttnPayerName: json['ttnPayerName']?.toString() ?? '',
+      ttnPayerAddress: json['ttnPayerAddress']?.toString() ?? '',
+      ttnCarrierName: json['ttnCarrierName']?.toString() ?? '',
+      ttnCarrierTaxId: json['ttnCarrierTaxId']?.toString() ?? '',
+      ttnCarrierAddress: json['ttnCarrierAddress']?.toString() ?? '',
+      ttnLoadingPoint: json['ttnLoadingPoint']?.toString() ?? '',
+      ttnUnloadingPoint: json['ttnUnloadingPoint']?.toString() ?? '',
+      ttnTrailerNumber: json['ttnTrailerNumber']?.toString() ?? '',
+      ttnTripSheetNumber: json['ttnTripSheetNumber']?.toString() ?? '',
+      ttnBasis: json['ttnBasis']?.toString() ?? '',
+      ttnPackageCount: int.tryParse(json['ttnPackageCount']?.toString() ?? ''),
+      ttnGrossWeight: json['ttnGrossWeight']?.toString(),
+      ttnVatAmount: json['ttnVatAmount']?.toString(),
       currency: json['currency']?.toString() ?? 'BYN',
       paymentMethod: json['paymentMethod']?.toString() ?? 'CASHLESS',
       totalAmount: json['totalAmount']?.toString(),
@@ -240,10 +276,28 @@ class StockShipmentRecord {
   final String counterpartyAddress;
   final String counterpartyPhone;
   final String warehouseNumber;
+  final String warehouseAddress;
   final String warehouseStorekeeperUserId;
   final String storekeeperName;
   final String vehicleNumber;
   final String driverName;
+  final String ttnNumber;
+  final String ttnShipperName;
+  final String ttnShipperTaxId;
+  final String ttnShipperAddress;
+  final String ttnPayerName;
+  final String ttnPayerAddress;
+  final String ttnCarrierName;
+  final String ttnCarrierTaxId;
+  final String ttnCarrierAddress;
+  final String ttnLoadingPoint;
+  final String ttnUnloadingPoint;
+  final String ttnTrailerNumber;
+  final String ttnTripSheetNumber;
+  final String ttnBasis;
+  final int? ttnPackageCount;
+  final String? ttnGrossWeight;
+  final String? ttnVatAmount;
   final String currency;
   final String paymentMethod;
   final String? totalAmount;

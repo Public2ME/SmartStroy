@@ -29,6 +29,11 @@ export class SuppliersController {
     return this.suppliers.list();
   }
 
+  @Get('archive')
+  listArchive() {
+    return this.suppliers.listArchive();
+  }
+
   @Post()
   @RequireSupplierPermission('supplier:write')
   create(@Body() body: CreateSupplierDto) {
@@ -48,5 +53,11 @@ export class SuppliersController {
   @RequireSupplierPermission('supplier:write')
   remove(@Param('id', ParseUUIDPipe) id: string) {
     return this.suppliers.remove(id);
+  }
+
+  @Post(':id/restore')
+  @RequireSupplierPermission('supplier:write')
+  restore(@Param('id', ParseUUIDPipe) id: string) {
+    return this.suppliers.restore(id);
   }
 }

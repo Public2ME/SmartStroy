@@ -14,6 +14,7 @@ import 'package:smartstroy_frontend/features/dashboard/overview_page.dart';
 import 'package:smartstroy_frontend/features/public/landing_page.dart';
 import 'package:smartstroy_frontend/features/stock/stock_page.dart';
 import 'package:smartstroy_frontend/features/stock/mbp_page.dart';
+import 'package:smartstroy_frontend/features/stock/retail_stock_page.dart';
 import 'package:smartstroy_frontend/features/suppliers/suppliers_page.dart';
 
 Map<String, Object?> _shipmentFixture({
@@ -2080,4 +2081,208 @@ void main() {
     expect(loginTapped, isTrue);
     expect(registerTapped, isTrue);
   });
+
+  testWidgets(
+    'retail forms prefill material, supplier, and buyer from existing directories',
+    (tester) async {
+      tester.view.devicePixelRatio = 1;
+      tester.view.physicalSize = const Size(700, 1200);
+      addTearDown(tester.view.resetDevicePixelRatio);
+      addTearDown(tester.view.resetPhysicalSize);
+
+      final warehouseId = '00000000-0000-4000-8000-000000000101';
+      final categoryId = '00000000-0000-4000-8000-000000000102';
+      final unitId = '00000000-0000-4000-8000-000000000103';
+      Map<String, dynamic>? createdReceipt;
+      final authService = AuthService(
+        client: MockClient((request) async {
+          if (request.method == 'POST' &&
+              request.url.path == '/stock/retail/receipts') {
+            createdReceipt = jsonDecode(request.body) as Map<String, dynamic>;
+            return http.Response('{}', 201);
+          }
+          final response = switch (request.url.path) {
+            '/stock/retail/warehouses' => [
+              {'id': warehouseId, 'number': 'WH-01', 'address': 'Минск'},
+            ],
+            '/stock/retail/units' => [
+              {
+                'id': unitId,
+                'registryNumber': 7,
+                'warehouseId': warehouseId,
+                'categoryName': 'Трубы',
+                'itemName': 'Труба 57×3',
+                'attributes': {'Диаметр': '57', 'Толщина стенки': '3'},
+                'diameterMm': '57',
+                'wallMm': '3',
+                'originalLengthM': '6',
+                'remainingLengthM': '6',
+                'status': 'WHOLE',
+                'note': '',
+                'createdAt': '2026-12-30T00:00:00.000Z',
+                'warehouse': {'number': 'WH-01'},
+                'receipt': null,
+              },
+            ],
+            '/stock/retail/summary' => {
+              'unitCount': 1,
+              'problemUnitCount': 0,
+              'availableLengthM': 6,
+              'categories': [],
+            },
+            '/stock/retail/receipts' => [],
+            '/stock/retail/shipments' => [],
+            '/stock/retail/consumables' => [],
+            '/stock/categories' => [
+              {
+                'id': categoryId,
+                'name': 'Трубы',
+                '_count': {'items': 1},
+              },
+            ],
+            _ when request.url.path.endsWith('/items') => [
+              {
+                'id': '00000000-0000-4000-8000-000000000104',
+                'name': 'Труба 57×3',
+                'unit': 'м',
+                'quantity': '0',
+                'attributes': {'Диаметр': '57 мм', 'Толщина стенки': '3 мм'},
+                'attributeUnits': {},
+                'receipts': [],
+                'balances': [],
+                '_count': {},
+                'canManage': true,
+              },
+            ],
+            '/stock/suppliers' => [
+              {'id': 'supplier-1', 'name': 'ООО Тест Поставщик'},
+            ],
+            '/stock/shipment-buyers' => [
+              {
+                'id': '00000000-0000-4000-8000-000000000105',
+                'name': 'ООО Тест Покупатель',
+                'taxId': '123456789',
+                'registrationCountry': 'RB',
+                'address': 'Минск',
+                'contactPerson': '',
+                'email': '',
+                'phone': '',
+              },
+            ],
+            _ => <Object?>[],
+          };
+          return http.Response(
+            jsonEncode(response),
+            200,
+            headers: {'content-type': 'application/json'},
+          );
+        }),
+      );
+
+      await tester.pumpWidget(
+        MaterialApp(
+          home: Scaffold(
+            body: RetailStockPage(
+              authService: authService,
+              canOperate: true,
+              canManagePayroll: false,
+              canManagePrices: false,
+            ),
+          ),
+        ),
+      );
+      await tester.pumpAndSettle();
+
+      await tester.tap(find.text('Приёмка').first);
+      await tester.pumpAndSettle();
+      await tester.tap(find.text('Оформить поступление'));
+      await tester.pumpAndSettle();
+
+      await tester.tap(find.byKey(const ValueKey('retail-receipt-item')));
+      await tester.pumpAndSettle();
+      await tester.tap(find.text('Труба 57×3').last);
+      await tester.pumpAndSettle();
+      expect(
+        tester
+            .widget<TextFormField>(
+              find.byKey(const ValueKey('retail-receipt-item-name')),
+            )
+            .controller
+            ?.text,
+        'Труба 57×3',
+      );
+      expect(
+        tester
+            .widget<TextFormField>(
+              find.byKey(const ValueKey('retail-receipt-diameter')),
+            )
+            .controller
+            ?.text,
+        '57',
+      );
+      expect(
+        tester
+            .widget<TextFormField>(
+              find.byKey(const ValueKey('retail-receipt-wall')),
+            )
+            .controller
+            ?.text,
+        '3',
+      );
+
+      await tester.ensureVisible(
+        find.byKey(const ValueKey('retail-receipt-supplier')),
+      );
+      await tester.enterText(
+        find.byKey(const ValueKey('retail-receipt-supplier')),
+        'ООО Тест',
+      );
+      await tester.pumpAndSettle();
+      await tester.tap(find.text('ООО Тест Поставщик').last);
+      await tester.pumpAndSettle();
+      expect(
+        tester
+            .widget<TextFormField>(
+              find.byKey(const ValueKey('retail-receipt-supplier')),
+            )
+            .controller
+            ?.text,
+        'ООО Тест Поставщик',
+      );
+
+      await tester.tap(find.text('Принять'));
+      await tester.pumpAndSettle();
+      expect(createdReceipt?['supplierName'], 'ООО Тест Поставщик');
+      final receivedUnits = createdReceipt?['units'] as List;
+      final receivedUnit = receivedUnits.single as Map<String, dynamic>;
+      expect(receivedUnit['categoryName'], 'Трубы');
+      expect(receivedUnit['itemName'], 'Труба 57×3');
+      expect(receivedUnit['diameterMm'], 57);
+      expect(receivedUnit['wallMm'], 3);
+      expect(
+        (receivedUnit['attributes'] as Map<String, dynamic>)['Диаметр'],
+        '57',
+      );
+      await tester.tap(find.text('Остатки').first);
+      await tester.pumpAndSettle();
+      await tester.tap(find.text('Отгрузить / Рез').first);
+      await tester.pumpAndSettle();
+      await tester.enterText(
+        find.byKey(const ValueKey('retail-shipment-buyer')),
+        'ООО Тест',
+      );
+      await tester.pumpAndSettle();
+      await tester.tap(find.textContaining('ООО Тест Покупатель').last);
+      await tester.pumpAndSettle();
+      expect(
+        tester
+            .widget<TextFormField>(
+              find.byKey(const ValueKey('retail-shipment-buyer')),
+            )
+            .controller
+            ?.text,
+        'ООО Тест Покупатель',
+      );
+    },
+  );
 }

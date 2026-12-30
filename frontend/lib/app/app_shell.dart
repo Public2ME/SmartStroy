@@ -13,6 +13,7 @@ import 'package:smartstroy_frontend/features/suppliers/suppliers_page.dart';
 import 'package:smartstroy_frontend/features/buyers/buyers_page.dart';
 import 'package:smartstroy_frontend/features/stock/stock_page.dart';
 import 'package:smartstroy_frontend/features/stock/mbp_page.dart';
+import 'package:smartstroy_frontend/features/stock/retail_stock_page.dart';
 
 class AppShell extends StatefulWidget {
   const AppShell({
@@ -267,6 +268,13 @@ class _AppShellState extends State<AppShell> with WidgetsBindingObserver {
         selectedIcon: Icons.local_shipping,
       ),
     if (!_isExternalAccount &&
+        widget.currentUser.permissions.contains('stock:read'))
+      const _AppDestination(
+        label: 'Склад — розница',
+        icon: Icons.inventory_outlined,
+        selectedIcon: Icons.inventory,
+      ),
+    if (!_isExternalAccount &&
         widget.currentUser.permissions.contains('stock:mbp:manage'))
       const _AppDestination(
         label: 'МБП',
@@ -363,6 +371,20 @@ class _AppShellState extends State<AppShell> with WidgetsBindingObserver {
         canReadBuyers: widget.currentUser.permissions.contains('buyer:read'),
         canWriteBuyers: widget.currentUser.permissions.contains('buyer:write'),
         showShipmentsOnly: true,
+      ),
+    if (!_isExternalAccount &&
+        widget.currentUser.permissions.contains('stock:read'))
+      RetailStockPage(
+        authService: widget.authService,
+        canOperate:
+            widget.currentUser.permissions.contains('stock:operate') ||
+            widget.currentUser.permissions.contains('stock:write'),
+        canManagePayroll: widget.currentUser.permissions.contains(
+          'stock:retail:payroll',
+        ),
+        canManagePrices: widget.currentUser.permissions.contains(
+          'stock:shipment:price',
+        ),
       ),
     if (!_isExternalAccount &&
         widget.currentUser.permissions.contains('stock:mbp:manage'))

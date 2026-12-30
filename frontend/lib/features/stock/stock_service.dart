@@ -12,6 +12,14 @@ class StockService {
     return _parseList(response, StockCategoryRecord.fromJson);
   }
 
+  Future<StockInventoryOverview> getInventoryOverview() async {
+    final response = await _authService.apiRequest('GET', '/stock/overview');
+    if (response is! Map<String, dynamic>) {
+      throw const FormatException('Некорректный ответ сводки склада.');
+    }
+    return StockInventoryOverview.fromJson(response);
+  }
+
   Future<void> createCategory({
     required String name,
     required String description,
@@ -120,10 +128,6 @@ class StockService {
 
   Future<void> receive(Map<String, Object?> data) async {
     await _authService.apiRequest('POST', '/stock/receipts', body: data);
-  }
-
-  Future<void> issue(Map<String, Object?> data) async {
-    await _authService.apiRequest('POST', '/stock/issues', body: data);
   }
 
   Future<List<StockShipmentItemOption>> listShipmentItems() async {

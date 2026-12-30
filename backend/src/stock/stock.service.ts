@@ -79,6 +79,150 @@ export class StockService {
     });
   }
 
+  async getInventoryOverview() {
+    const now = new Date();
+    const monthStart = new Date(now.getFullYear(), now.getMonth(), 1);
+    const [
+      positions,
+      unitTotals,
+      receiptCount,
+      issueCount,
+      shipmentCount,
+      receipts,
+      issues,
+      shipments,
+    ] = await Promise.all([
+      this.prisma.stockItem.count(),
+      this.prisma.stockItem.groupBy({
+        by: ['unit'],
+        _sum: { quantity: true },
+        orderBy: { unit: 'asc' },
+      }),
+      this.prisma.stockReceipt.count({
+        where: { createdAt: { gte: monthStart } },
+      }),
+      this.prisma.stockIssue.count({
+        where: { issuedAt: { gte: monthStart } },
+      }),
+      this.prisma.stockShipment.count({
+        where: {
+          status: StockShipmentStatus.SHIPPED,
+          shipmentDate: { gte: monthStart },
+        },
+      }),
+      this.prisma.stockReceipt.findMany({
+        orderBy: { createdAt: 'desc' },
+        take: 20,
+        include: {
+          item: {
+            select: {
+              name: true,
+              unit: true,
+              category: { select: { name: true } },
+            },
+          },
+          warehouse: { select: { number: true } },
+        },
+      }),
+      this.prisma.stockIssue.findMany({
+        orderBy: { issuedAt: 'desc' },
+        take: 20,
+        include: {
+          item: {
+            select: {
+              name: true,
+              unit: true,
+              category: { select: { name: true } },
+            },
+          },
+          warehouse: { select: { number: true } },
+        },
+      }),
+      this.prisma.stockShipment.findMany({
+        where: { status: StockShipmentStatus.SHIPPED },
+        orderBy: { shipmentDate: 'desc' },
+        take: 20,
+        include: {
+          warehouse: { select: { number: true } },
+          documents: {
+            where: { type: 'WAYBILL' },
+            orderBy: { documentDate: 'desc' },
+            take: 1,
+            select: { number: true },
+          },
+          lines: {
+            include: {
+              item: {
+                select: {
+                  name: true,
+                  unit: true,
+                  category: { select: { name: true } },
+                },
+              },
+            },
+          },
+        },
+      }),
+    ]);
+    const movements = [
+      ...receipts.map((receipt) => ({
+        id: receipt.id,
+        type: 'RECEIPT' as const,
+        occurredAt: receipt.createdAt,
+        itemName: receipt.item.name,
+        categoryName: receipt.item.category.name,
+        quantity: receipt.quantity,
+        unit: receipt.item.unit,
+        warehouseNumber: receipt.warehouse.number,
+        documentNumber: receipt.ttnCmr || receipt.contractNumber,
+      })),
+      ...issues.map((issue) => ({
+        id: issue.id,
+        type: 'ISSUE' as const,
+        occurredAt: issue.issuedAt,
+        itemName: issue.item.name,
+        categoryName: issue.item.category.name,
+        quantity: issue.quantity,
+        unit: issue.item.unit,
+        warehouseNumber: issue.warehouse.number,
+        documentNumber: issue.documentNumber || issue.reason,
+      })),
+      ...shipments.flatMap((shipment) =>
+        shipment.lines.map((line) => ({
+          id: `${shipment.id}:${line.id}`,
+          type: 'SHIPMENT' as const,
+          occurredAt: shipment.shipmentDate,
+          itemName: line.item.name,
+          categoryName: line.item.category.name,
+          quantity: line.checkedQuantity ?? line.quantity,
+          unit: line.item.unit,
+          warehouseNumber: shipment.warehouse.number,
+          documentNumber:
+            shipment.ttnNumber ||
+            shipment.documents[0]?.number ||
+            `Отгрузка № ${shipment.shipmentNumber}`,
+        })),
+      ),
+    ]
+      .sort(
+        (left, right) => right.occurredAt.getTime() - left.occurredAt.getTime(),
+      )
+      .slice(0, 12);
+
+    return {
+      positions,
+      unitTotals: unitTotals.map(({ unit, _sum }) => ({
+        unit,
+        quantity: _sum.quantity?.toString() ?? '0',
+      })),
+      movementCountThisMonth: receiptCount + issueCount + shipmentCount,
+      problemItemCount: await this.prisma.stockItem.count({
+        where: { quantity: { lte: 0 } },
+      }),
+      movements,
+    };
+  }
+
   async createCategory(
     input: CreateStockCategoryDto,
     file?: UploadedStockImage,

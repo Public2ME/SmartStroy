@@ -86,6 +86,8 @@ class _StockPageState extends State<StockPage> {
   late final _buyersService = BuyersService(widget.authService);
   final _notificationAudio = NotificationAudio();
   final _itemsHorizontalScrollController = ScrollController();
+  final _categorySearchController = TextEditingController();
+  final _inventorySearchController = TextEditingController();
   final _shipmentNameFilterController = TextEditingController();
   final _shipmentUnpFilterController = TextEditingController();
   final _shipmentDocumentFilterController = TextEditingController();
@@ -94,9 +96,15 @@ class _StockPageState extends State<StockPage> {
   List<StockWarehouseRecord> _warehouses = [];
   List<StockShipmentRecord> _shipments = [];
   StockCategoryRecord? _selectedCategory;
+  StockInventoryOverview? _inventoryOverview;
+  Object? _overviewError;
   bool _showWarehouses = false;
+  bool _showCategoryPanel = false;
   bool _isLoading = true;
   Object? _loadError;
+  String _inventoryPresenceFilter = 'ALL';
+  int _inventoryPage = 0;
+  int _inventoryPageSize = 25;
   String _shipmentSortBy = 'number';
   bool _shipmentSortDescending = true;
   String _shipmentGroupBy = 'date';
@@ -181,6 +189,8 @@ class _StockPageState extends State<StockPage> {
     _removeShipmentStatusNotification();
     unawaited(_notificationAudio.dispose());
     _itemsHorizontalScrollController.dispose();
+    _categorySearchController.dispose();
+    _inventorySearchController.dispose();
     _shipmentNameFilterController.dispose();
     _shipmentUnpFilterController.dispose();
     _shipmentDocumentFilterController.dispose();
@@ -287,14 +297,26 @@ class _StockPageState extends State<StockPage> {
         _warehouses = await _service.listWarehouses();
       } else if (widget.showShipmentsOnly) {
         _shipments = await _service.listShipments();
-      } else if (_selectedCategory case final category?) {
-        _items = await _service.listItems(category.id);
-        _categories = await _service.listCategories();
-        _selectedCategory = _categories
-            .where((item) => item.id == category.id)
-            .firstOrNull;
       } else {
-        _categories = await _service.listCategories();
+        final categories = await _service.listCategories();
+        _categories = categories;
+        _selectedCategory =
+            categories
+                .where((category) => category.id == _selectedCategory?.id)
+                .firstOrNull ??
+            categories.firstOrNull;
+        if (_selectedCategory case final category?) {
+          _items = await _service.listItems(category.id);
+        } else {
+          _items = [];
+        }
+        try {
+          _inventoryOverview = await _service.getInventoryOverview();
+          _overviewError = null;
+        } catch (error) {
+          _inventoryOverview = null;
+          _overviewError = error;
+        }
       }
     } catch (error) {
       _loadError = error;
@@ -331,9 +353,7 @@ class _StockPageState extends State<StockPage> {
             ? _shipmentDirectory()
             : _showWarehouses
             ? _warehouseDirectory()
-            : _selectedCategory == null
-            ? _categoryDirectory()
-            : _itemDirectory(),
+            : _inventoryDashboard(),
       ),
     ],
   );
@@ -344,7 +364,7 @@ class _StockPageState extends State<StockPage> {
       padding: const EdgeInsets.symmetric(horizontal: 20, vertical: 14),
       child: Row(
         children: [
-          if (_showWarehouses || _selectedCategory != null)
+          if (_showWarehouses)
             IconButton(
               tooltip: 'Назад',
               color: Colors.white,
@@ -376,9 +396,7 @@ class _StockPageState extends State<StockPage> {
               crossAxisAlignment: CrossAxisAlignment.start,
               children: [
                 Text(
-                  _showWarehouses
-                      ? 'Склады'
-                      : _selectedCategory?.name ?? 'Складской учет',
+                  _showWarehouses ? 'Склады' : 'Складской учет',
                   style: Theme.of(context).textTheme.titleLarge?.copyWith(
                     color: Colors.white,
                     fontWeight: FontWeight.w700,
@@ -388,9 +406,7 @@ class _StockPageState extends State<StockPage> {
                 Text(
                   _showWarehouses
                       ? 'Адреса и ответственные кладовщики'
-                      : _selectedCategory == null
-                      ? 'Категории материалов и товаров'
-                      : 'Товары и остатки категории',
+                      : 'Материалы, остатки и складские операции',
                   style: const TextStyle(
                     color: Color(0xFFCBD5E1),
                     fontSize: 12,
@@ -405,9 +421,7 @@ class _StockPageState extends State<StockPage> {
             onPressed: _load,
             icon: const Icon(Icons.refresh),
           ),
-          if (widget.canManageWarehouses &&
-              !_showWarehouses &&
-              _selectedCategory == null)
+          if (widget.canManageWarehouses && !_showWarehouses)
             IconButton(
               tooltip: 'Склады',
               color: Colors.white,
@@ -424,7 +438,7 @@ class _StockPageState extends State<StockPage> {
               onPressed: () => _editWarehouse(),
               icon: const Icon(Icons.add),
             ),
-          if (widget.canWrite && !_showWarehouses && _selectedCategory == null)
+          if (widget.canWrite && !_showWarehouses)
             IconButton(
               tooltip: 'Добавить категорию',
               color: AppColors.amber500,
@@ -470,196 +484,758 @@ class _StockPageState extends State<StockPage> {
     ),
   );
 
-  Widget _categoryDirectory() {
-    if (_categories.isEmpty) {
-      return Center(
-        child: Column(
-          mainAxisSize: MainAxisSize.min,
-          children: [
-            const Icon(Icons.category_outlined, size: 44),
-            const SizedBox(height: 10),
-            const Text('Категорий пока нет'),
-            if (_canCreateShipment) ...[
-              const SizedBox(height: 12),
-              FilledButton.icon(
-                onPressed: () => _editCategory(),
-                icon: const Icon(Icons.add),
-                label: const Text('Создать категорию'),
-              ),
-            ],
-          ],
-        ),
-      );
-    }
-    return GridView.builder(
-      padding: const EdgeInsets.all(20),
-      gridDelegate: const SliverGridDelegateWithMaxCrossAxisExtent(
-        maxCrossAxisExtent: 300,
-        mainAxisExtent: 200,
-        crossAxisSpacing: 16,
-        mainAxisSpacing: 16,
-      ),
-      itemCount: _categories.length,
-      itemBuilder: (context, index) {
-        final category = _categories[index];
-        return Card(
-          clipBehavior: Clip.antiAlias,
-          child: InkWell(
-            onTap: () async {
-              setState(() {
-                _selectedCategory = category;
-                _isLoading = true;
-              });
-              await _load();
-            },
-            child: Padding(
-              padding: const EdgeInsets.all(16),
-              child: Column(
-                crossAxisAlignment: CrossAxisAlignment.start,
-                children: [
-                  Row(
-                    children: [
-                      Container(
-                        width: 44,
-                        height: 44,
-                        decoration: BoxDecoration(
-                          color: const Color(0xFFFFF7E6),
-                          borderRadius: BorderRadius.circular(12),
-                        ),
-                        child: Icon(
-                          _categoryIcon(category.name),
-                          color: AppColors.slate900,
-                        ),
-                      ),
-                      const Spacer(),
-                      if (_canCreateShipment)
-                        PopupMenuButton<String>(
-                          padding: EdgeInsets.zero,
-                          onSelected: (action) {
-                            if (action == 'edit') _editCategory(category);
-                            if (action == 'delete') _deleteCategory(category);
-                          },
-                          itemBuilder: (_) => const [
-                            PopupMenuItem(
-                              value: 'edit',
-                              child: Text('Изменить'),
-                            ),
-                            PopupMenuItem(
-                              value: 'delete',
-                              child: Text('Удалить'),
-                            ),
-                          ],
-                        ),
-                    ],
-                  ),
-                  const SizedBox(height: 10),
-                  Text(
-                    category.name,
-                    maxLines: 2,
-                    overflow: TextOverflow.ellipsis,
-                    style: Theme.of(context).textTheme.titleMedium
-                        ?.copyWith(fontWeight: FontWeight.w700),
-                  ),
-                  const SizedBox(height: 4),
-                  Expanded(
-                    child: Align(
-                      alignment: Alignment.topLeft,
-                      child: Text(
-                        category.description.isEmpty
-                            ? 'Товаров: ${category.itemCount}'
-                            : category.description,
-                        maxLines: 2,
-                        overflow: TextOverflow.ellipsis,
-                        style: Theme.of(context).textTheme.bodySmall,
-                      ),
-                    ),
-                  ),
-                  Row(
-                    children: [
-                      Text(
-                        '${category.itemCount} позиций',
-                        style: Theme.of(context).textTheme.labelMedium
-                            ?.copyWith(color: AppColors.slate600),
-                      ),
-                      const Spacer(),
-                      const Icon(
-                        Icons.arrow_forward,
-                        size: 18,
-                        color: AppColors.slate600,
-                      ),
-                    ],
-                  ),
-                ],
-              ),
+  Widget _inventoryDashboard() => LayoutBuilder(
+    builder: (context, constraints) {
+      final desktop = constraints.maxWidth >= 1120;
+      final mobile = constraints.maxWidth < 720;
+      return Row(
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: [
+          if (desktop) SizedBox(width: 248, child: _categorySidebar()),
+          Expanded(
+            child: _inventoryContent(
+              mobile: mobile,
+              showCollapsibleCategories: !desktop,
             ),
           ),
-        );
-      },
-    );
-  }
-
-  IconData _categoryIcon(String name) => switch (name.trim().toLowerCase()) {
-    'металлопрокат' => Icons.view_in_ar_outlined,
-    'вус, ппу и пи' => Icons.shield_outlined,
-    'арматура' => Icons.construction,
-    'рельсы' => Icons.train,
-    'балка' => Icons.account_tree_outlined,
-    'детали трубопроводов' => Icons.device_hub_outlined,
-    'спецтрубы' => Icons.precision_manufacturing_outlined,
-    'трубы малого диаметра' => Icons.water_drop_outlined,
-    'промышленное и б/у сырьё' => Icons.recycling,
-    'шпунт' => Icons.foundation,
-    'скользящие опоры' => Icons.support,
-    'труба электросварная' => Icons.horizontal_rule,
-    'труба б/у' => Icons.recycling,
-    _ => Icons.inventory_2_outlined,
-  };
-
-  Widget _itemDirectory() => LayoutBuilder(
-    builder: (context, constraints) {
-      final useCards = constraints.maxWidth < 720;
-      return ListView(
-        padding: const EdgeInsets.all(20),
-        children: [
-          Wrap(
-            spacing: 12,
-            runSpacing: 10,
-            crossAxisAlignment: WrapCrossAlignment.center,
-            children: [
-              Text(
-                'Позиций: ${_items.length}',
-                style: const TextStyle(fontWeight: FontWeight.w600),
-              ),
-              if (widget.canManageItems || widget.canWrite)
-                FilledButton.icon(
-                  onPressed: () => _editStockItem(),
-                  icon: const Icon(Icons.inventory_2_outlined),
-                  label: const Text('Добавить позицию'),
-                ),
-              if (widget.canOperate)
-                FilledButton.icon(
-                  onPressed: _createReceipt,
-                  icon: const Icon(Icons.add_shopping_cart),
-                  label: const Text('Приемка'),
-                ),
-            ],
-          ),
-          const SizedBox(height: 14),
-          if (_items.isEmpty)
-            const Card(
-              child: Padding(
-                padding: EdgeInsets.all(28),
-                child: Center(child: Text('В категории пока нет товаров')),
-              ),
-            )
-          else if (useCards)
-            for (final item in _items) _stockItemCard(item)
-          else
-            _stockItemTable(),
         ],
       );
     },
   );
+
+  Widget _categorySidebar() => Container(
+    decoration: const BoxDecoration(
+      color: Color(0xFFF8FAFC),
+      border: Border(right: BorderSide(color: Color(0xFFE2E8F0))),
+    ),
+    child: Material(
+      color: const Color(0xFFF8FAFC),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: [
+          _inventoryNavigationTiles(compact: true),
+          const Divider(height: 1),
+          Padding(
+            padding: const EdgeInsets.fromLTRB(14, 14, 14, 8),
+            child: Row(
+              children: [
+                const Expanded(
+                  child: Text(
+                    'Категории материалов',
+                    style: TextStyle(fontWeight: FontWeight.w700),
+                  ),
+                ),
+                if (widget.canWrite)
+                  IconButton(
+                    tooltip: 'Добавить категорию',
+                    onPressed: () => _editCategory(),
+                    icon: const Icon(Icons.add),
+                    visualDensity: VisualDensity.compact,
+                  ),
+              ],
+            ),
+          ),
+          Padding(
+            padding: const EdgeInsets.symmetric(horizontal: 12),
+            child: TextField(
+              controller: _categorySearchController,
+              decoration: const InputDecoration(
+                hintText: 'Поиск категорий',
+                prefixIcon: Icon(Icons.search),
+                isDense: true,
+              ),
+              onChanged: (_) => setState(() {}),
+            ),
+          ),
+          const SizedBox(height: 8),
+          Expanded(
+            child: ListView(
+              padding: const EdgeInsets.symmetric(horizontal: 8),
+              children: [
+                for (final category in _visibleCategories)
+                  _categoryNavigationTile(category),
+              ],
+            ),
+          ),
+        ],
+      ),
+    ),
+  );
+
+  List<StockCategoryRecord> get _visibleCategories {
+    final query = _categorySearchController.text.trim().toLowerCase();
+    return _categories
+        .where(
+          (category) =>
+              query.isEmpty || category.name.toLowerCase().contains(query),
+        )
+        .toList();
+  }
+
+  Widget _categoryNavigationTile(StockCategoryRecord category) {
+    final selected = category.id == _selectedCategory?.id;
+    return Padding(
+      padding: const EdgeInsets.only(bottom: 3),
+      child: Material(
+        color: selected ? const Color(0xFFFFF1CC) : Colors.transparent,
+        borderRadius: BorderRadius.circular(8),
+        child: ListTile(
+          dense: true,
+          visualDensity: VisualDensity.compact,
+          leading: Icon(
+            selected ? Icons.folder_open_outlined : Icons.folder_outlined,
+            size: 19,
+            color: selected ? const Color(0xFFB45309) : const Color(0xFF64748B),
+          ),
+          title: Text(
+            category.name,
+            maxLines: 1,
+            overflow: TextOverflow.ellipsis,
+            style: TextStyle(
+              fontSize: 13,
+              fontWeight: selected ? FontWeight.w700 : FontWeight.w500,
+            ),
+          ),
+          trailing: Row(
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              Text(
+                '${category.itemCount}',
+                style: const TextStyle(fontSize: 11, color: Color(0xFF64748B)),
+              ),
+              if (widget.canWrite)
+                PopupMenuButton<String>(
+                  padding: EdgeInsets.zero,
+                  tooltip: 'Действия с категорией',
+                  onSelected: (action) {
+                    if (action == 'edit') _editCategory(category);
+                    if (action == 'delete') _deleteCategory(category);
+                  },
+                  itemBuilder: (_) => const [
+                    PopupMenuItem(value: 'edit', child: Text('Изменить')),
+                    PopupMenuItem(value: 'delete', child: Text('Удалить')),
+                  ],
+                ),
+            ],
+          ),
+          onTap: () => _selectInventoryCategory(category),
+        ),
+      ),
+    );
+  }
+
+  Widget _inventoryNavigationTiles({required bool compact}) => Column(
+    children: [
+      Material(
+        color: const Color(0xFFFFF1CC),
+        child: ListTile(
+          dense: compact,
+          visualDensity: VisualDensity.compact,
+          selected: true,
+          leading: const Icon(Icons.layers_outlined),
+          title: const Text('Остатки'),
+          onTap: () => setState(() => _showCategoryPanel = false),
+        ),
+      ),
+      if (widget.canOperate)
+        ListTile(
+          dense: compact,
+          visualDensity: VisualDensity.compact,
+          leading: const Icon(Icons.south_west),
+          title: const Text('Приемка'),
+          onTap: _createReceipt,
+        ),
+    ],
+  );
+
+  void _selectInventoryCategory(StockCategoryRecord category) {
+    if (_selectedCategory?.id == category.id) {
+      setState(() => _showCategoryPanel = false);
+      return;
+    }
+    setState(() {
+      _selectedCategory = category;
+      _showCategoryPanel = false;
+      _inventoryPage = 0;
+    });
+    _load();
+  }
+
+  Widget _inventoryContent({
+    required bool mobile,
+    required bool showCollapsibleCategories,
+  }) {
+    final items = _filteredInventoryItems;
+    final pageCount = (items.length / _inventoryPageSize).ceil();
+    if (pageCount > 0 && _inventoryPage >= pageCount) {
+      _inventoryPage = pageCount - 1;
+    }
+    final pageItems = items
+        .skip(_inventoryPage * _inventoryPageSize)
+        .take(_inventoryPageSize)
+        .toList();
+    return ListView(
+      padding: EdgeInsets.all(mobile ? 12 : 18),
+      children: [
+        if (showCollapsibleCategories) ...[
+          Row(
+            children: [
+              Expanded(
+                child: Text(
+                  'Категория: ${_selectedCategory?.name ?? 'не выбрана'}',
+                  style: const TextStyle(fontWeight: FontWeight.w700),
+                  overflow: TextOverflow.ellipsis,
+                ),
+              ),
+              IconButton(
+                tooltip: _showCategoryPanel
+                    ? 'Свернуть категории'
+                    : 'Показать категории',
+                onPressed: () =>
+                    setState(() => _showCategoryPanel = !_showCategoryPanel),
+                icon: Icon(_showCategoryPanel ? Icons.expand_less : Icons.menu),
+              ),
+            ],
+          ),
+          if (_showCategoryPanel)
+            Container(
+              constraints: const BoxConstraints(maxHeight: 220),
+              margin: const EdgeInsets.only(bottom: 12),
+              decoration: BoxDecoration(
+                color: const Color(0xFFF8FAFC),
+                border: Border.all(color: const Color(0xFFE2E8F0)),
+                borderRadius: BorderRadius.circular(10),
+              ),
+              child: Column(
+                children: [
+                  _inventoryNavigationTiles(compact: true),
+                  const Divider(height: 1),
+                  Padding(
+                    padding: const EdgeInsets.all(8),
+                    child: TextField(
+                      controller: _categorySearchController,
+                      decoration: const InputDecoration(
+                        hintText: 'Поиск категорий',
+                        prefixIcon: Icon(Icons.search),
+                        isDense: true,
+                      ),
+                      onChanged: (_) => setState(() {}),
+                    ),
+                  ),
+                  Expanded(
+                    child: ListView(
+                      children: [
+                        for (final category in _visibleCategories)
+                          _categoryNavigationTile(category),
+                      ],
+                    ),
+                  ),
+                ],
+              ),
+            ),
+        ],
+        if (_overviewError != null)
+          Padding(
+            padding: const EdgeInsets.only(bottom: 8),
+            child: MaterialBanner(
+              content: Text(
+                'Не удалось загрузить сводные показатели: $_overviewError',
+              ),
+              actions: [
+                TextButton(onPressed: _load, child: const Text('Повторить')),
+              ],
+            ),
+          ),
+        _inventorySummaryCards(mobile),
+        const SizedBox(height: 12),
+        Wrap(
+          spacing: 8,
+          runSpacing: 8,
+          crossAxisAlignment: WrapCrossAlignment.center,
+          children: [
+            Text(
+              'Остатки: ${_selectedCategory?.name ?? 'все категории'}',
+              style: Theme.of(context).textTheme.titleLarge?.copyWith(
+                fontWeight: FontWeight.w800,
+                color: const Color(0xFF0F172A),
+              ),
+            ),
+            if (widget.canOperate)
+              FilledButton.tonalIcon(
+                onPressed: _createReceipt,
+                icon: const Icon(Icons.south_west),
+                label: const Text('Приемка'),
+              ),
+            if (widget.canManageItems || widget.canWrite)
+              FilledButton.icon(
+                onPressed: _selectedCategory == null
+                    ? null
+                    : () => _editStockItem(),
+                icon: const Icon(Icons.add),
+                label: const Text('Новая позиция'),
+              ),
+          ],
+        ),
+        if (_selectedCategory == null)
+          const Padding(
+            padding: EdgeInsets.symmetric(vertical: 20),
+            child: Center(
+              child: Text(
+                'Создайте категорию материалов, чтобы вести остатки.',
+              ),
+            ),
+          ),
+        const SizedBox(height: 10),
+        Wrap(
+          spacing: 8,
+          runSpacing: 8,
+          crossAxisAlignment: WrapCrossAlignment.center,
+          children: [
+            SizedBox(
+              width: mobile ? double.infinity : 360,
+              child: TextField(
+                key: const ValueKey('inventory-search'),
+                controller: _inventorySearchController,
+                decoration: InputDecoration(
+                  hintText: 'Поиск по названию и характеристикам',
+                  prefixIcon: const Icon(Icons.search),
+                  suffixIcon: _inventorySearchController.text.isEmpty
+                      ? null
+                      : IconButton(
+                          tooltip: 'Очистить поиск',
+                          onPressed: () {
+                            _inventorySearchController.clear();
+                            setState(() => _inventoryPage = 0);
+                          },
+                          icon: const Icon(Icons.close),
+                        ),
+                  isDense: true,
+                ),
+                onChanged: (_) => setState(() => _inventoryPage = 0),
+              ),
+            ),
+            SizedBox(
+              width: mobile ? double.infinity : 190,
+              child: DropdownButtonFormField<String>(
+                key: ValueKey(_inventoryPresenceFilter),
+                initialValue: _inventoryPresenceFilter,
+                isExpanded: true,
+                decoration: const InputDecoration(
+                  labelText: 'Наличие',
+                  isDense: true,
+                ),
+                items: const [
+                  DropdownMenuItem(value: 'ALL', child: Text('Все позиции')),
+                  DropdownMenuItem(
+                    value: 'IN_STOCK',
+                    child: Text('Есть остаток'),
+                  ),
+                  DropdownMenuItem(value: 'EMPTY', child: Text('Нет остатка')),
+                ],
+                onChanged: (value) => setState(() {
+                  _inventoryPresenceFilter = value ?? 'ALL';
+                  _inventoryPage = 0;
+                }),
+              ),
+            ),
+            Text(
+              '${items.length} позиций',
+              style: const TextStyle(
+                color: Color(0xFF475569),
+                fontWeight: FontWeight.w600,
+              ),
+            ),
+          ],
+        ),
+        const SizedBox(height: 8),
+        if (_selectedCategory == null)
+          const SizedBox.shrink()
+        else if (pageItems.isEmpty)
+          const Card(
+            child: Padding(
+              padding: EdgeInsets.all(24),
+              child: Center(
+                child: Text('По выбранным условиям позиции не найдены'),
+              ),
+            ),
+          )
+        else if (mobile)
+          for (final item in pageItems) _stockItemCard(item)
+        else
+          _stockItemTable(pageItems),
+        if (items.isNotEmpty) _inventoryPagination(items.length),
+        const SizedBox(height: 14),
+        _inventoryMovementJournal(mobile),
+      ],
+    );
+  }
+
+  Widget _inventorySummaryCards(bool mobile) {
+    final overview = _inventoryOverview;
+    final quantityText = overview == null || overview.unitTotals.isEmpty
+        ? '—'
+        : overview.unitTotals.entries
+              .map(
+                (entry) =>
+                    '${_formatInventoryQuantity(entry.value)} ${entry.key}',
+              )
+              .join(' · ');
+    final cards = [
+      _summaryCard(
+        'Позиции на складе',
+        overview?.positions.toString() ?? '—',
+        Icons.inventory_2_outlined,
+        const Color(0xFFFFF1CC),
+        const Color(0xFFD97706),
+      ),
+      _summaryCard(
+        'Общий остаток',
+        quantityText,
+        Icons.widgets_outlined,
+        const Color(0xFFE6F4EA),
+        const Color(0xFF16834A),
+      ),
+      _summaryCard(
+        'Движений за месяц',
+        overview?.movementCountThisMonth.toString() ?? '—',
+        Icons.swap_horiz,
+        const Color(0xFFE8F1FF),
+        const Color(0xFF2563EB),
+      ),
+      _summaryCard(
+        'Нет остатка',
+        overview?.problemItemCount.toString() ?? '—',
+        Icons.warning_amber_outlined,
+        const Color(0xFFF3E8FF),
+        const Color(0xFF9333EA),
+      ),
+    ];
+    return LayoutBuilder(
+      builder: (context, constraints) => Wrap(
+        spacing: 10,
+        runSpacing: 10,
+        children: [
+          for (final card in cards)
+            SizedBox(
+              width: mobile
+                  ? (constraints.maxWidth - 10) / 2
+                  : (constraints.maxWidth - 30) / 4,
+              child: card,
+            ),
+        ],
+      ),
+    );
+  }
+
+  Widget _summaryCard(
+    String title,
+    String value,
+    IconData icon,
+    Color tint,
+    Color accent,
+  ) => Card(
+    margin: EdgeInsets.zero,
+    child: Padding(
+      padding: const EdgeInsets.all(12),
+      child: Row(
+        children: [
+          Container(
+            padding: const EdgeInsets.all(8),
+            decoration: BoxDecoration(
+              color: tint,
+              borderRadius: BorderRadius.circular(9),
+            ),
+            child: Icon(icon, color: accent, size: 20),
+          ),
+          const SizedBox(width: 9),
+          Expanded(
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                Text(
+                  title,
+                  maxLines: 1,
+                  overflow: TextOverflow.ellipsis,
+                  style: const TextStyle(
+                    color: Color(0xFF64748B),
+                    fontSize: 11,
+                  ),
+                ),
+                const SizedBox(height: 3),
+                Text(
+                  value,
+                  maxLines: 1,
+                  overflow: TextOverflow.ellipsis,
+                  style: const TextStyle(
+                    color: Color(0xFF0F172A),
+                    fontSize: 17,
+                    fontWeight: FontWeight.w800,
+                  ),
+                ),
+              ],
+            ),
+          ),
+        ],
+      ),
+    ),
+  );
+
+  List<StockItemRecord> get _filteredInventoryItems {
+    final query = _inventorySearchController.text.trim().toLowerCase();
+    return _items.where((item) {
+      final quantity = double.tryParse(item.quantity) ?? 0;
+      final matchesPresence = switch (_inventoryPresenceFilter) {
+        'IN_STOCK' => quantity > 0,
+        'EMPTY' => quantity <= 0,
+        _ => true,
+      };
+      final matchesQuery =
+          query.isEmpty ||
+          item.name.toLowerCase().contains(query) ||
+          item.attributes.entries.any(
+            (entry) =>
+                '${entry.key} ${entry.value} ${item.attributeUnits[entry.key] ?? ''}'
+                    .toLowerCase()
+                    .contains(query),
+          );
+      return matchesPresence && matchesQuery;
+    }).toList();
+  }
+
+  Widget _inventoryPagination(int total) {
+    final first = total == 0 ? 0 : _inventoryPage * _inventoryPageSize + 1;
+    final last = ((_inventoryPage + 1) * _inventoryPageSize).clamp(0, total);
+    final lastPage = (total / _inventoryPageSize).ceil() - 1;
+    return Padding(
+      padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 6),
+      child: Wrap(
+        spacing: 8,
+        crossAxisAlignment: WrapCrossAlignment.center,
+        children: [
+          const Text('Показывать по:'),
+          SizedBox(
+            width: 82,
+            child: DropdownButtonFormField<int>(
+              initialValue: _inventoryPageSize,
+              isExpanded: true,
+              decoration: const InputDecoration(isDense: true),
+              items: const [
+                DropdownMenuItem(value: 10, child: Text('10')),
+                DropdownMenuItem(value: 25, child: Text('25')),
+                DropdownMenuItem(value: 50, child: Text('50')),
+              ],
+              onChanged: (value) => setState(() {
+                _inventoryPageSize = value ?? 25;
+                _inventoryPage = 0;
+              }),
+            ),
+          ),
+          Text('$first–$last из $total'),
+          IconButton(
+            tooltip: 'Предыдущая страница',
+            onPressed: _inventoryPage > 0
+                ? () => setState(() => _inventoryPage--)
+                : null,
+            icon: const Icon(Icons.chevron_left),
+          ),
+          IconButton(
+            tooltip: 'Следующая страница',
+            onPressed: _inventoryPage < lastPage
+                ? () => setState(() => _inventoryPage++)
+                : null,
+            icon: const Icon(Icons.chevron_right),
+          ),
+        ],
+      ),
+    );
+  }
+
+  String _formatInventoryQuantity(String value) {
+    final quantity = double.tryParse(value);
+    if (quantity == null) return value;
+    return quantity == quantity.roundToDouble()
+        ? quantity.toStringAsFixed(0)
+        : quantity.toStringAsFixed(3).replaceFirst(RegExp(r'0+$'), '');
+  }
+
+  Widget _inventoryMovementJournal(bool mobile) {
+    final movements = _inventoryOverview?.movements ?? const [];
+    return Card(
+      clipBehavior: Clip.antiAlias,
+      child: Padding(
+        padding: const EdgeInsets.all(12),
+        child: Column(
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            const Text(
+              'Последние складские операции',
+              style: TextStyle(
+                color: Color(0xFF0F172A),
+                fontSize: 16,
+                fontWeight: FontWeight.w800,
+              ),
+            ),
+            const SizedBox(height: 8),
+            if (_overviewError != null)
+              const Text('Журнал операций недоступен. Повторите загрузку.')
+            else if (movements.isEmpty)
+              const Padding(
+                padding: EdgeInsets.symmetric(vertical: 14),
+                child: Text('Операций пока нет'),
+              )
+            else if (mobile)
+              for (final movement in movements) _inventoryMovementCard(movement)
+            else
+              _inventoryMovementTable(movements),
+          ],
+        ),
+      ),
+    );
+  }
+
+  Widget _inventoryMovementCard(StockInventoryMovement movement) {
+    final isReceipt = movement.type == 'RECEIPT';
+    final isShipment = movement.type == 'SHIPMENT';
+    final color = isReceipt
+        ? const Color(0xFF15803D)
+        : isShipment
+        ? const Color(0xFFDC2626)
+        : const Color(0xFFD97706);
+    return Container(
+      margin: const EdgeInsets.only(bottom: 6),
+      padding: const EdgeInsets.all(7),
+      decoration: BoxDecoration(
+        color: isReceipt
+            ? const Color(0xFFF0FDF4)
+            : isShipment
+            ? const Color(0xFFFEF2F2)
+            : const Color(0xFFFFFBEB),
+        borderRadius: BorderRadius.circular(8),
+      ),
+      child: Row(
+        children: [
+          Icon(isReceipt ? Icons.south_west : Icons.north_east, color: color),
+          const SizedBox(width: 8),
+          Expanded(
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                Text(
+                  movement.itemName,
+                  style: const TextStyle(fontWeight: FontWeight.w700),
+                ),
+                Text(
+                  '${isReceipt
+                      ? 'Приемка'
+                      : isShipment
+                      ? 'Отгрузка'
+                      : 'Списание'} · ${movement.categoryName} · ${_formatMovementDate(movement.occurredAt)} · № ${movement.warehouseNumber}',
+                  style: const TextStyle(
+                    color: Color(0xFF64748B),
+                    fontSize: 12,
+                  ),
+                ),
+              ],
+            ),
+          ),
+          Text(
+            '${isReceipt ? '+' : '−'}${_formatInventoryQuantity(movement.quantity)} ${movement.unit}',
+            style: TextStyle(color: color, fontWeight: FontWeight.w800),
+          ),
+        ],
+      ),
+    );
+  }
+
+  Widget _inventoryMovementTable(
+    List<StockInventoryMovement> movements,
+  ) => SingleChildScrollView(
+    scrollDirection: Axis.horizontal,
+    child: DataTable(
+      headingRowHeight: 38,
+      dataRowMinHeight: 42,
+      dataRowMaxHeight: 48,
+      columns: const [
+        DataColumn(label: Text('Дата и время')),
+        DataColumn(label: Text('Операция')),
+        DataColumn(label: Text('Позиция')),
+        DataColumn(label: Text('Количество')),
+        DataColumn(label: Text('Склад')),
+        DataColumn(label: Text('Документ')),
+      ],
+      rows: [
+        for (final movement in movements)
+          DataRow(
+            cells: [
+              DataCell(Text(_formatMovementDate(movement.occurredAt))),
+              DataCell(_movementTypeChip(movement.type)),
+              DataCell(Text('${movement.itemName} · ${movement.categoryName}')),
+              DataCell(
+                Text(
+                  '${movement.type == 'RECEIPT' ? '+' : '−'}${_formatInventoryQuantity(movement.quantity)} ${movement.unit}',
+                  style: TextStyle(
+                    color: movement.type == 'RECEIPT'
+                        ? const Color(0xFF15803D)
+                        : movement.type == 'SHIPMENT'
+                        ? const Color(0xFFDC2626)
+                        : const Color(0xFFD97706),
+                    fontWeight: FontWeight.w700,
+                  ),
+                ),
+              ),
+              DataCell(Text('№ ${movement.warehouseNumber}')),
+              DataCell(
+                Text(
+                  movement.documentNumber.isEmpty
+                      ? '—'
+                      : movement.documentNumber,
+                ),
+              ),
+            ],
+          ),
+      ],
+    ),
+  );
+
+  Widget _movementTypeChip(String type) {
+    final isReceipt = type == 'RECEIPT';
+    final isShipment = type == 'SHIPMENT';
+    final color = isReceipt
+        ? const Color(0xFF15803D)
+        : isShipment
+        ? const Color(0xFFDC2626)
+        : const Color(0xFFB45309);
+    return Chip(
+      visualDensity: VisualDensity.compact,
+      avatar: Icon(
+        isReceipt ? Icons.south_west : Icons.north_east,
+        color: color,
+        size: 15,
+      ),
+      label: Text(
+        isReceipt
+            ? 'Приемка'
+            : isShipment
+            ? 'Отгрузка'
+            : 'Списание',
+      ),
+      labelStyle: TextStyle(color: color, fontSize: 11),
+      backgroundColor: isReceipt
+          ? const Color(0xFFE6F4EA)
+          : isShipment
+          ? const Color(0xFFFEE2E2)
+          : const Color(0xFFFFF1CC),
+      side: BorderSide.none,
+    );
+  }
+
+  String _formatMovementDate(String value) {
+    if (value.isEmpty) return '—';
+    final date = DateTime.tryParse(value)?.toLocal();
+    if (date == null) return value;
+    return '${_dateOnly(date)} ${date.hour.toString().padLeft(2, '0')}:'
+        '${date.minute.toString().padLeft(2, '0')}';
+  }
 
   Widget _stockItemCard(StockItemRecord item) => Card(
     margin: const EdgeInsets.only(bottom: 12),
@@ -733,55 +1309,123 @@ class _StockPageState extends State<StockPage> {
     ),
   );
 
-  Widget _stockItemTable() => Card(
-    clipBehavior: Clip.antiAlias,
-    child: Scrollbar(
-      controller: _itemsHorizontalScrollController,
-      thumbVisibility: true,
-      trackVisibility: true,
-      interactive: true,
-      child: SingleChildScrollView(
+  Widget _stockItemTable(List<StockItemRecord> items) {
+    final keysInItems = _items.expand((item) => item.attributes.keys).toSet();
+    final normalizedCategory = (_selectedCategory?.name ?? '')
+        .trim()
+        .replaceAll(RegExp(r'\s+'), ' ')
+        .toLowerCase();
+    final categoryOrder = switch (normalizedCategory) {
+      'арматура' => ['Марка', 'Стандарт', 'Диаметр'],
+      'труба' ||
+      'трубы' ||
+      'трубы малого диаметра' ||
+      'труба электросварная' ||
+      'труба б/у' ||
+      'спецтрубы' => [
+        'Диаметр',
+        'Толщина стенки',
+        'Длина',
+        'Марка',
+        'Стандарт',
+      ],
+      'балка' => ['Тип профиля', 'Номер', 'Стандарт', 'Марка'],
+      _ => _categoryParameters(
+        _selectedCategory?.name ?? '',
+      ).map((parameter) => parameter.name).toList(),
+    };
+    final attributeKeys = [
+      ...categoryOrder.where(keysInItems.contains),
+      ...keysInItems.where((key) => !categoryOrder.contains(key)).toList()
+        ..sort(),
+    ];
+    return Card(
+      clipBehavior: Clip.antiAlias,
+      child: Scrollbar(
         controller: _itemsHorizontalScrollController,
-        scrollDirection: Axis.horizontal,
-        child: DataTable(
-          headingRowColor: const WidgetStatePropertyAll(Color(0xFF1E293B)),
-          headingTextStyle: const TextStyle(
-            color: Colors.white,
-            fontWeight: FontWeight.w700,
-          ),
-          columns: [
-            DataColumn(label: Text('Наименование товара')),
-            DataColumn(label: Text('Параметры')),
-            DataColumn(label: Text('Ед. изм.')),
-            DataColumn(label: Text('Остаток')),
-            DataColumn(label: Text('Последний поставщик')),
-            DataColumn(label: Text('Остатки по складам')),
-            if (widget.canManageItems || widget.canWrite)
-              DataColumn(label: Text('Действия')),
-          ],
-          rows: [
-            for (final item in _items)
-              DataRow(
-                cells: [
-                  DataCell(Text(item.name)),
-                  DataCell(Text(_formatAttributes(item))),
-                  DataCell(Text(item.unit)),
-                  DataCell(Text(item.quantity)),
-                  DataCell(Text(item.latestSupplier)),
-                  DataCell(Text(item.warehouseQuantities)),
-                  if (widget.canManageItems || widget.canWrite)
+        thumbVisibility: true,
+        trackVisibility: true,
+        interactive: true,
+        child: SingleChildScrollView(
+          controller: _itemsHorizontalScrollController,
+          scrollDirection: Axis.horizontal,
+          child: DataTable(
+            headingRowColor: const WidgetStatePropertyAll(Color(0xFF1E293B)),
+            headingTextStyle: const TextStyle(
+              color: Colors.white,
+              fontWeight: FontWeight.w700,
+            ),
+            columns: [
+              const DataColumn(label: Text('Наименование позиции')),
+              for (final key in attributeKeys) DataColumn(label: Text(key)),
+              const DataColumn(label: Text('Остаток')),
+              const DataColumn(label: Text('Ед. изм.')),
+              const DataColumn(label: Text('Склады')),
+              if (widget.canManageItems || widget.canWrite)
+                const DataColumn(label: Text('Действия')),
+            ],
+            rows: [
+              for (final item in items)
+                DataRow(
+                  cells: [
+                    DataCell(Text(item.name)),
+                    for (final key in attributeKeys)
+                      DataCell(
+                        Text(
+                          [
+                            item.attributes[key] ?? '—',
+                            if ((item.attributeUnits[key] ?? '').isNotEmpty)
+                              item.attributeUnits[key]!,
+                          ].join(' '),
+                        ),
+                      ),
                     DataCell(
-                      _canManageItem(item)
-                          ? _stockItemActions(item)
-                          : const SizedBox.shrink(),
+                      DecoratedBox(
+                        decoration: BoxDecoration(
+                          color: (double.tryParse(item.quantity) ?? 0) > 0
+                              ? const Color(0xFFE6F4EA)
+                              : const Color(0xFFFEE2E2),
+                          borderRadius: BorderRadius.circular(20),
+                        ),
+                        child: Padding(
+                          padding: const EdgeInsets.symmetric(
+                            horizontal: 9,
+                            vertical: 3,
+                          ),
+                          child: Text(
+                            _formatInventoryQuantity(item.quantity),
+                            style: TextStyle(
+                              color: (double.tryParse(item.quantity) ?? 0) > 0
+                                  ? const Color(0xFF15803D)
+                                  : const Color(0xFFB91C1C),
+                              fontWeight: FontWeight.w700,
+                            ),
+                          ),
+                        ),
+                      ),
                     ),
-                ],
-              ),
-          ],
+                    DataCell(Text(item.unit)),
+                    DataCell(
+                      Text(
+                        item.warehouseQuantities.isEmpty
+                            ? '—'
+                            : item.warehouseQuantities,
+                      ),
+                    ),
+                    if (widget.canManageItems || widget.canWrite)
+                      DataCell(
+                        _canManageItem(item)
+                            ? _stockItemActions(item)
+                            : const SizedBox.shrink(),
+                      ),
+                  ],
+                ),
+            ],
+          ),
         ),
       ),
-    ),
-  );
+    );
+  }
 
   Widget _stockItemActions(StockItemRecord item) => Row(
     mainAxisSize: MainAxisSize.min,
@@ -892,8 +1536,18 @@ class _StockPageState extends State<StockPage> {
     return Theme(
       data: theme.copyWith(
         inputDecorationTheme: theme.inputDecorationTheme.copyWith(
-          labelStyle: labelStyle,
-          floatingLabelStyle: labelStyle,
+          labelStyle: compact
+              ? const TextStyle(
+                  color: Color(0xFF475569),
+                  fontWeight: FontWeight.w600,
+                )
+              : labelStyle,
+          floatingLabelStyle: compact
+              ? const TextStyle(
+                  color: Color(0xFF334155),
+                  fontWeight: FontWeight.w600,
+                )
+              : labelStyle,
           isDense: compact ? true : null,
           contentPadding: compact
               ? const EdgeInsets.symmetric(horizontal: 12, vertical: 8)
@@ -1809,7 +2463,7 @@ class _StockPageState extends State<StockPage> {
           const SizedBox(height: 8),
           Container(
             width: double.infinity,
-            padding: const EdgeInsets.all(10),
+            padding: const EdgeInsets.all(7),
             decoration: BoxDecoration(
               color: const Color(0xFFFEF2F2),
               borderRadius: BorderRadius.circular(8),
@@ -3104,7 +3758,6 @@ class _StockPageState extends State<StockPage> {
                 ),
               ],
             ),
-            compact: true,
           );
         },
       ),
@@ -3864,7 +4517,14 @@ class _StockPageState extends State<StockPage> {
       ],
       'балка' => [
         _StockParameterPreset('Длина', 'м'),
+        _StockParameterPreset('Тип профиля', ''),
+        _StockParameterPreset('Номер', ''),
         _StockParameterPreset('Типоразмер', ''),
+      ],
+      'труба' || 'трубы' => [
+        _StockParameterPreset('Диаметр', 'мм'),
+        _StockParameterPreset('Толщина стенки', 'мм'),
+        _StockParameterPreset('Длина', 'м'),
       ],
       'детали трубопроводов' => [
         _StockParameterPreset('Диаметр условный', 'мм'),
@@ -3884,6 +4544,7 @@ class _StockPageState extends State<StockPage> {
         _StockParameterPreset('Диаметр', 'мм'),
         _StockParameterPreset('Диаметр и стенка', 'мм'),
         _StockParameterPreset('Диаметр условный', 'мм'),
+        _StockParameterPreset('Длина', 'м'),
         _StockParameterPreset('Толщина стенки', 'мм'),
       ],
       'промышленное и б/у сырьё' => [
@@ -3906,12 +4567,14 @@ class _StockPageState extends State<StockPage> {
       'труба электросварная' => [
         _StockParameterPreset('Диаметр', 'мм'),
         _StockParameterPreset('Диаметр и стенка', 'мм'),
+        _StockParameterPreset('Длина', 'м'),
         _StockParameterPreset('Толщина стенки', 'мм'),
       ],
       'труба б/у' => [
         _StockParameterPreset('Диаметр', 'мм'),
         _StockParameterPreset('Диаметр и стенка', 'мм'),
         _StockParameterPreset('Диаметр условный', 'мм'),
+        _StockParameterPreset('Длина', 'м'),
         _StockParameterPreset('Состояние', ''),
         _StockParameterPreset('Толщина стенки', 'мм'),
       ],
@@ -3994,10 +4657,11 @@ class _StockPageState extends State<StockPage> {
       'вус, ппу и пи' => 'Диаметр',
       'арматура' => 'Диаметр',
       'рельсы' => 'Профиль',
-      'балка' => 'Типоразмер',
+      'балка' => 'Тип профиля',
       'детали трубопроводов' => 'Диаметр условный',
       'спецтрубы' => 'Диаметр и стенка',
       'трубы малого диаметра' || 'скользящие опоры' => 'Диаметр',
+      'труба' || 'трубы' => 'Диаметр',
       'промышленное и б/у сырьё' ||
       'труба электросварная' ||
       'труба б/у' => 'Диаметр и стенка',
@@ -4295,6 +4959,7 @@ class _StockPageState extends State<StockPage> {
     void Function(VoidCallback) setDialogState,
     String categoryName, {
     bool showHints = false,
+    bool compact = false,
   }) => Column(
     children: [
       Row(
@@ -4330,14 +4995,14 @@ class _StockPageState extends State<StockPage> {
                     ),
                   ),
             ],
-            child: const Padding(
-              padding: EdgeInsets.all(8),
+            child: Padding(
+              padding: EdgeInsets.all(compact ? 4 : 8),
               child: Row(
                 mainAxisSize: MainAxisSize.min,
                 children: [
-                  Icon(Icons.add_circle_outline),
-                  SizedBox(width: 4),
-                  Text('Добавить'),
+                  const Icon(Icons.add_circle_outline),
+                  const SizedBox(width: 4),
+                  Text(compact ? 'Добавить характеристику' : 'Добавить'),
                 ],
               ),
             ),
@@ -4350,18 +5015,24 @@ class _StockPageState extends State<StockPage> {
             final nameField = TextField(
               controller: parameters[index].name,
               readOnly: true,
-              decoration: const InputDecoration(labelText: 'Характеристика'),
+              decoration: InputDecoration(
+                labelText:
+                    'Характеристика${_requiredCategoryParameters(categoryName).any((required) => required.name == parameters[index].name.text) ? ' *' : ''}',
+                isDense: compact ? true : null,
+              ),
             );
             final valueField = TextField(
               controller: parameters[index].value,
               decoration: InputDecoration(
-                labelText: 'Значение',
+                labelText:
+                    'Значение${_requiredCategoryParameters(categoryName).any((required) => required.name == parameters[index].name.text) ? ' *' : ''}',
                 hintText: showHints
                     ? _parameterValueHint(
                         categoryName,
                         parameters[index].name.text,
                       )
                     : null,
+                isDense: compact ? true : null,
               ),
             );
             final unitField = TextField(
@@ -4371,6 +5042,7 @@ class _StockPageState extends State<StockPage> {
                 labelText: parameters[index].unit.text.isEmpty
                     ? 'Без единицы'
                     : 'Ед. изм.',
+                isDense: compact ? true : null,
               ),
             );
             final removeButton = IconButton(
@@ -4400,7 +5072,7 @@ class _StockPageState extends State<StockPage> {
               );
             }
             return Padding(
-              padding: const EdgeInsets.only(bottom: 8),
+              padding: EdgeInsets.only(bottom: compact ? 4 : 8),
               child: Column(
                 children: [
                   Row(
@@ -4517,6 +5189,26 @@ class _StockPageState extends State<StockPage> {
         ),
       ),
     ];
+    _ReceiptLineInput copyReceiptLine(_ReceiptLineInput source) {
+      final copy =
+          _ReceiptLineInput(
+              categoryId: source.categoryId,
+              requiredParameters: const [],
+            )
+            ..name.text = source.name.text
+            ..quantity.text = source.quantity.text
+            ..unit = source.unit;
+      copy.parameters.addAll([
+        for (final parameter in source.parameters)
+          _AttributeInput(
+            name: parameter.name.text,
+            value: parameter.value.text,
+            unit: parameter.unit.text,
+          ),
+      ]);
+      return copy;
+    }
+
     final contract = TextEditingController();
     final vehicle = TextEditingController();
     final driver = TextEditingController();
@@ -4537,13 +5229,29 @@ class _StockPageState extends State<StockPage> {
             canPop: !isSaving,
             child: _stockFormDialog(
               AlertDialog(
-                constraints: const BoxConstraints(maxWidth: 1100),
-                title: _dialogTitle(
-                  'Приемка по накладной',
-                  Icons.move_to_inbox_outlined,
+                constraints: const BoxConstraints(maxWidth: 1480),
+                title: Row(
+                  children: [
+                    Expanded(
+                      child: _dialogTitle(
+                        'Приемка по накладной',
+                        Icons.move_to_inbox_outlined,
+                      ),
+                    ),
+                    IconButton(
+                      tooltip: 'Закрыть',
+                      onPressed: isSaving
+                          ? null
+                          : () => Navigator.pop(dialogContext, false),
+                      icon: const Icon(Icons.close),
+                    ),
+                  ],
                 ),
                 content: SizedBox(
-                  width: 1100,
+                  width: (MediaQuery.sizeOf(context).width - 72).clamp(
+                    280.0,
+                    1440.0,
+                  ),
                   child: Form(
                     key: formKey,
                     child: SingleChildScrollView(
@@ -4559,7 +5267,10 @@ class _StockPageState extends State<StockPage> {
                             ),
                             child: const Text(
                               'Выберите категорию для каждой позиции и укажите параметры по спецификации.',
-                              style: TextStyle(color: Color(0xFF1D4ED8)),
+                              style: TextStyle(
+                                color: Color(0xFF1D4ED8),
+                                fontSize: 12,
+                              ),
                             ),
                           ),
                           if (submitError != null)
@@ -4582,6 +5293,7 @@ class _StockPageState extends State<StockPage> {
                             'Товарные позиции',
                             Icons.inventory_2_outlined,
                             accent: Colors.blue.shade700,
+                            compact: true,
                           ),
                           Row(
                             children: [
@@ -4629,7 +5341,7 @@ class _StockPageState extends State<StockPage> {
                                 ),
                               ),
                               child: Padding(
-                                padding: const EdgeInsets.all(12),
+                                padding: const EdgeInsets.all(6),
                                 child: Column(
                                   children: [
                                     Row(
@@ -4643,6 +5355,24 @@ class _StockPageState extends State<StockPage> {
                                             ),
                                           ),
                                         ),
+                                        IconButton(
+                                          tooltip: 'Копировать позицию',
+                                          onPressed: lines.length >= 100
+                                              ? null
+                                              : () => setDialogState(
+                                                  () => lines.insert(
+                                                    index + 1,
+                                                    copyReceiptLine(
+                                                      lines[index],
+                                                    ),
+                                                  ),
+                                                ),
+                                          visualDensity: VisualDensity.compact,
+                                          icon: const Icon(
+                                            Icons.content_copy_outlined,
+                                            size: 19,
+                                          ),
+                                        ),
                                         if (lines.length > 1)
                                           IconButton(
                                             tooltip: 'Удалить позицию',
@@ -4654,15 +5384,17 @@ class _StockPageState extends State<StockPage> {
                                             icon: const Icon(
                                               Icons.delete_outline,
                                             ),
+                                            visualDensity:
+                                                VisualDensity.compact,
                                           ),
                                       ],
                                     ),
-                                    const SizedBox(height: 8),
                                     _responsiveFormFields([
                                       DropdownButtonFormField<String>(
+                                        isExpanded: true,
                                         initialValue: lines[index].categoryId,
                                         decoration: const InputDecoration(
-                                          labelText: 'Категория товара',
+                                          labelText: 'Категория товара *',
                                         ),
                                         items: [
                                           for (final category in categories)
@@ -4703,11 +5435,11 @@ class _StockPageState extends State<StockPage> {
                                       TextFormField(
                                         controller: lines[index].name,
                                         decoration: const InputDecoration(
-                                          labelText: 'Наименование товара',
+                                          labelText: 'Наименование товара *',
                                         ),
                                         validator: _requiredValidator,
                                       ),
-                                    ]),
+                                    ], compact: true),
                                     _responsiveFormFields([
                                       TextFormField(
                                         controller: lines[index].quantity,
@@ -4716,14 +5448,15 @@ class _StockPageState extends State<StockPage> {
                                               decimal: true,
                                             ),
                                         decoration: const InputDecoration(
-                                          labelText: 'Количество',
+                                          labelText: 'Количество *',
                                         ),
                                         validator: _positiveQuantityValidator,
                                       ),
                                       DropdownButtonFormField<String>(
+                                        isExpanded: true,
                                         initialValue: lines[index].unit,
                                         decoration: const InputDecoration(
-                                          labelText: 'Единица измерения',
+                                          labelText: 'Единица измерения *',
                                         ),
                                         items: [
                                           for (final unit in _units.entries)
@@ -4742,8 +5475,7 @@ class _StockPageState extends State<StockPage> {
                                           }
                                         },
                                       ),
-                                    ]),
-                                    const SizedBox(height: 8),
+                                    ], compact: true),
                                     _parameterEditor(
                                       lines[index].parameters,
                                       setDialogState,
@@ -4755,95 +5487,130 @@ class _StockPageState extends State<StockPage> {
                                           )
                                           .name,
                                       showHints: true,
+                                      compact: true,
                                     ),
                                   ],
                                 ),
+                              ),
+                            ),
+                          if (lines.isNotEmpty)
+                            Padding(
+                              padding: const EdgeInsets.only(top: 4, bottom: 8),
+                              child: OutlinedButton.icon(
+                                onPressed: lines.length >= 100
+                                    ? null
+                                    : () => setDialogState(
+                                        () => lines.add(
+                                          _ReceiptLineInput(
+                                            categoryId: defaultCategoryId,
+                                            requiredParameters:
+                                                _requiredCategoryParameters(
+                                                  categories
+                                                      .firstWhere(
+                                                        (category) =>
+                                                            category.id ==
+                                                            defaultCategoryId,
+                                                      )
+                                                      .name,
+                                                ),
+                                          ),
+                                        ),
+                                      ),
+                                icon: const Icon(Icons.add),
+                                label: const Text('Добавить позицию'),
                               ),
                             ),
                           _formSectionHeader(
                             'Данные приемки',
                             Icons.local_shipping_outlined,
                             accent: Colors.teal.shade700,
+                            compact: true,
                           ),
-                          _responsiveFormFields([
-                            DropdownButtonFormField<String>(
-                              initialValue: supplierId,
-                              decoration: const InputDecoration(
-                                labelText: 'Поставщик',
+                          _responsiveFormFields(
+                            [
+                              DropdownButtonFormField<String>(
+                                initialValue: supplierId,
+                                decoration: const InputDecoration(
+                                  labelText: 'Поставщик *',
+                                ),
+                                items: [
+                                  for (final supplier in suppliers)
+                                    DropdownMenuItem(
+                                      value: supplier.id,
+                                      child: Text(supplier.name),
+                                    ),
+                                ],
+                                onChanged: (value) {
+                                  if (value != null) {
+                                    setDialogState(() => supplierId = value);
+                                  }
+                                },
                               ),
-                              items: [
-                                for (final supplier in suppliers)
-                                  DropdownMenuItem(
-                                    value: supplier.id,
-                                    child: Text(supplier.name),
-                                  ),
-                              ],
-                              onChanged: (value) {
-                                if (value != null) {
-                                  setDialogState(() => supplierId = value);
-                                }
-                              },
-                            ),
-                            TextFormField(
-                              controller: contract,
-                              decoration: const InputDecoration(
-                                labelText: 'Номер договора',
+                              TextFormField(
+                                controller: contract,
+                                decoration: const InputDecoration(
+                                  labelText: 'Номер договора',
+                                ),
                               ),
-                            ),
-                            OutlinedButton.icon(
-                              onPressed: () async {
-                                final selected = await showDatePicker(
-                                  context: dialogContext,
-                                  initialDate: deliveryDate,
-                                  firstDate: DateTime(2000),
-                                  lastDate: DateTime(2100),
-                                );
-                                if (selected != null) {
-                                  setDialogState(() => deliveryDate = selected);
-                                }
-                              },
-                              icon: const Icon(Icons.calendar_today_outlined),
-                              label: Text(
-                                'Дата поставки: ${_formatDate(deliveryDate)}',
+                              OutlinedButton.icon(
+                                onPressed: () async {
+                                  final selected = await showDatePicker(
+                                    context: dialogContext,
+                                    initialDate: deliveryDate,
+                                    firstDate: DateTime(2000),
+                                    lastDate: DateTime(2100),
+                                  );
+                                  if (selected != null) {
+                                    setDialogState(
+                                      () => deliveryDate = selected,
+                                    );
+                                  }
+                                },
+                                icon: const Icon(Icons.calendar_today_outlined),
+                                label: Text(
+                                  'Дата поставки * · ${_formatDate(deliveryDate)}',
+                                ),
                               ),
-                            ),
-                            TextFormField(
-                              controller: vehicle,
-                              decoration: const InputDecoration(
-                                labelText: 'Госномер автомобиля',
+                              TextFormField(
+                                controller: vehicle,
+                                decoration: const InputDecoration(
+                                  labelText: 'Госномер автомобиля',
+                                ),
                               ),
-                            ),
-                            TextFormField(
-                              controller: driver,
-                              decoration: const InputDecoration(
-                                labelText: 'Водитель ФИО',
+                              TextFormField(
+                                controller: driver,
+                                decoration: const InputDecoration(
+                                  labelText: 'Водитель ФИО',
+                                ),
                               ),
-                            ),
-                            TextFormField(
-                              controller: ttn,
-                              decoration: const InputDecoration(
-                                labelText: 'Номер ТТН / CMR',
+                              TextFormField(
+                                controller: ttn,
+                                decoration: const InputDecoration(
+                                  labelText: 'Номер ТТН / CMR',
+                                ),
                               ),
-                            ),
-                            DropdownButtonFormField<String>(
-                              initialValue: warehouseId,
-                              decoration: const InputDecoration(
-                                labelText: 'Номер склада',
+                              DropdownButtonFormField<String>(
+                                initialValue: warehouseId,
+                                decoration: const InputDecoration(
+                                  labelText: 'Номер склада *',
+                                ),
+                                items: [
+                                  for (final warehouse in warehouses)
+                                    DropdownMenuItem(
+                                      value: warehouse.id,
+                                      child: Text(warehouse.number),
+                                    ),
+                                ],
+                                onChanged: (value) {
+                                  if (value != null) {
+                                    setDialogState(() => warehouseId = value);
+                                  }
+                                },
                               ),
-                              items: [
-                                for (final warehouse in warehouses)
-                                  DropdownMenuItem(
-                                    value: warehouse.id,
-                                    child: Text(warehouse.number),
-                                  ),
-                              ],
-                              onChanged: (value) {
-                                if (value != null) {
-                                  setDialogState(() => warehouseId = value);
-                                }
-                              },
-                            ),
-                          ], desktopColumns: 3),
+                            ],
+                            desktopColumns: 3,
+                            compact: true,
+                          ),
                         ],
                       ),
                     ),
@@ -4933,6 +5700,7 @@ class _StockPageState extends State<StockPage> {
                   ),
                 ],
               ),
+              compact: true,
             ),
           ),
         );

@@ -24,6 +24,81 @@ class StockCategoryRecord {
   final int itemCount;
 }
 
+class StockInventoryOverview {
+  const StockInventoryOverview({
+    required this.positions,
+    required this.unitTotals,
+    required this.movementCountThisMonth,
+    required this.problemItemCount,
+    required this.movements,
+  });
+
+  factory StockInventoryOverview.fromJson(StockJson json) {
+    final unitTotals = (json['unitTotals'] as List? ?? const [])
+        .whereType<Map>()
+        .map(
+          (entry) => MapEntry(
+            entry['unit']?.toString() ?? '',
+            entry['quantity']?.toString() ?? '0',
+          ),
+        )
+        .where((entry) => entry.key.isNotEmpty);
+    return StockInventoryOverview(
+      positions: json['positions'] as int? ?? 0,
+      unitTotals: Map.fromEntries(unitTotals),
+      movementCountThisMonth: json['movementCountThisMonth'] as int? ?? 0,
+      problemItemCount: json['problemItemCount'] as int? ?? 0,
+      movements: (json['movements'] as List? ?? const [])
+          .whereType<Map<String, dynamic>>()
+          .map(StockInventoryMovement.fromJson)
+          .toList(),
+    );
+  }
+
+  final int positions;
+  final Map<String, String> unitTotals;
+  final int movementCountThisMonth;
+  final int problemItemCount;
+  final List<StockInventoryMovement> movements;
+}
+
+class StockInventoryMovement {
+  const StockInventoryMovement({
+    required this.id,
+    required this.type,
+    required this.occurredAt,
+    required this.itemName,
+    required this.categoryName,
+    required this.quantity,
+    required this.unit,
+    required this.warehouseNumber,
+    required this.documentNumber,
+  });
+
+  factory StockInventoryMovement.fromJson(StockJson json) =>
+      StockInventoryMovement(
+        id: json['id']?.toString() ?? '',
+        type: json['type']?.toString() ?? '',
+        occurredAt: json['occurredAt']?.toString() ?? '',
+        itemName: json['itemName']?.toString() ?? '',
+        categoryName: json['categoryName']?.toString() ?? '',
+        quantity: json['quantity']?.toString() ?? '0',
+        unit: json['unit']?.toString() ?? '',
+        warehouseNumber: json['warehouseNumber']?.toString() ?? '',
+        documentNumber: json['documentNumber']?.toString() ?? '',
+      );
+
+  final String id;
+  final String type;
+  final String occurredAt;
+  final String itemName;
+  final String categoryName;
+  final String quantity;
+  final String unit;
+  final String warehouseNumber;
+  final String documentNumber;
+}
+
 class StockWarehouseRecord {
   const StockWarehouseRecord({
     required this.id,

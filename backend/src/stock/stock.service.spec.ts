@@ -58,9 +58,11 @@ describe('StockService', () => {
       findMany: vi.fn(),
       update: vi.fn(),
     },
-    stockReceipt: { count: vi.fn() },
-    stockIssue: { count: vi.fn() },
+    stockReceipt: { count: vi.fn(), findMany: vi.fn() },
+    stockIssue: { count: vi.fn(), findMany: vi.fn() },
     stockItem: {
+      count: vi.fn(),
+      groupBy: vi.fn(),
       create: vi.fn(),
       findMany: vi.fn(),
       findFirst: vi.fn(),
@@ -97,6 +99,10 @@ describe('StockService', () => {
     prisma.stockWarehouse.findFirst.mockResolvedValue({ id: 'warehouse-id' });
     prisma.stockReceipt.count.mockResolvedValue(0);
     prisma.stockIssue.count.mockResolvedValue(0);
+    prisma.stockItem.count.mockResolvedValue(0);
+    prisma.stockItem.groupBy.mockResolvedValue([]);
+    prisma.stockReceipt.findMany.mockResolvedValue([]);
+    prisma.stockIssue.findMany.mockResolvedValue([]);
     prisma.stockShipment.count.mockResolvedValue(0);
     prisma.userRole.findFirst.mockResolvedValue(null);
     transaction.userRole.findFirst.mockResolvedValue(null);
@@ -171,6 +177,86 @@ describe('StockService', () => {
       async (callback: (tx: typeof transaction) => Promise<unknown>) =>
         callback(transaction),
     );
+  });
+
+  it('returns inventory totals and the latest receipt and issue movements', async () => {
+    prisma.stockItem.count.mockResolvedValueOnce(2).mockResolvedValueOnce(1);
+    prisma.stockItem.groupBy.mockResolvedValue([
+      { unit: 'шт.', _sum: { quantity: new Prisma.Decimal(12) } },
+    ]);
+    prisma.stockReceipt.count.mockResolvedValue(2);
+    prisma.stockIssue.count.mockResolvedValue(1);
+    prisma.stockShipment.count.mockResolvedValue(1);
+    prisma.stockReceipt.findMany.mockResolvedValue([
+      {
+        id: 'receipt-id',
+        createdAt: new Date('2026-12-29T10:00:00.000Z'),
+        item: {
+          name: 'Арматура',
+          unit: 'шт.',
+          category: { name: 'Металлопрокат' },
+        },
+        quantity: new Prisma.Decimal(5),
+        warehouse: { number: 'WH-01' },
+        ttnCmr: 'ТН-123',
+        contractNumber: 'Д-5',
+      },
+    ]);
+    prisma.stockIssue.findMany.mockResolvedValue([
+      {
+        id: 'issue-id',
+        issuedAt: new Date('2026-12-29T11:00:00.000Z'),
+        item: {
+          name: 'Арматура',
+          unit: 'шт.',
+          category: { name: 'Металлопрокат' },
+        },
+        quantity: new Prisma.Decimal(2),
+        warehouse: { number: 'WH-01' },
+        documentNumber: 'АКТ-2',
+        reason: 'Списание',
+      },
+    ]);
+    prisma.stockShipment.findMany.mockResolvedValue([
+      {
+        id: 'shipment-id',
+        shipmentNumber: 15,
+        shipmentDate: new Date('2026-12-29T12:00:00.000Z'),
+        ttnNumber: '',
+        warehouse: { number: 'WH-01' },
+        documents: [{ number: 'ТН-15' }],
+        lines: [
+          {
+            id: 'shipment-line-id',
+            quantity: new Prisma.Decimal(3),
+            checkedQuantity: new Prisma.Decimal(3),
+            item: {
+              name: 'Арматура',
+              unit: 'шт.',
+              category: { name: 'Металлопрокат' },
+            },
+          },
+        ],
+      },
+    ]);
+
+    const result = await service.getInventoryOverview();
+
+    expect(result.positions).toBe(2);
+    expect(result.unitTotals).toEqual([{ unit: 'шт.', quantity: '12' }]);
+    expect(result.movementCountThisMonth).toBe(4);
+    expect(result.problemItemCount).toBe(1);
+    expect(result.movements.map(({ type }) => type)).toEqual([
+      'SHIPMENT',
+      'ISSUE',
+      'RECEIPT',
+    ]);
+    expect(result.movements[0]).toMatchObject({
+      itemName: 'Арматура',
+      categoryName: 'Металлопрокат',
+      warehouseNumber: 'WH-01',
+      documentNumber: 'ТН-15',
+    });
   });
 
   it('lists only active suppliers for stock operations', async () => {

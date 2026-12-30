@@ -53,6 +53,11 @@ export class StockController {
     return this.stock.listCategories();
   }
 
+  @Get('overview')
+  getInventoryOverview() {
+    return this.stock.getInventoryOverview();
+  }
+
   @Post('categories')
   @RequireStockPermission('stock:write')
   @UseInterceptors(

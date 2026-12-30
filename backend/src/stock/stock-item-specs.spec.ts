@@ -40,6 +40,34 @@ describe('normalizeStockItemSpecification', () => {
     ).not.toThrow();
   });
 
+  it('accepts category-specific beam and pipe table attributes', () => {
+    expect(() =>
+      normalizeStockItemSpecification(
+        'Балка',
+        {
+          Марка: 'Ст3',
+          Стандарт: 'ГОСТ 8239-89',
+          'Тип профиля': 'Двутавр',
+          Номер: '20',
+        },
+        {},
+      ),
+    ).not.toThrow();
+    expect(() =>
+      normalizeStockItemSpecification(
+        'Труба',
+        {
+          Марка: 'Ст20',
+          Стандарт: 'ГОСТ 8732-78',
+          Диаметр: '57',
+          'Толщина стенки': '3.5',
+          Длина: '12',
+        },
+        { Диаметр: 'мм', 'Толщина стенки': 'мм', Длина: 'м' },
+      ),
+    ).not.toThrow();
+  });
+
   it('requires square millimeters for cross-section', () => {
     const attributes = {
       Марка: 'Ст3',

@@ -51,6 +51,200 @@ Map<String, Object?> _shipmentFixture({
 };
 
 void main() {
+  testWidgets(
+    'shows inventory summary, category-specific columns, and journal',
+    (tester) async {
+      tester.view.devicePixelRatio = 1;
+      tester.view.physicalSize = const Size(1600, 1000);
+      addTearDown(tester.view.resetDevicePixelRatio);
+      addTearDown(tester.view.resetPhysicalSize);
+      final authService = AuthService(
+        client: MockClient((request) async {
+          final response = switch (request.url.path) {
+            '/stock/categories' => [
+              {
+                'id': 'category-rebar',
+                'name': 'Арматура',
+                '_count': {'items': 2},
+              },
+            ],
+            '/stock/categories/category-rebar/items' => [
+              {
+                'id': 'item-rebar-1',
+                'name': 'Арматура A500C',
+                'unit': 'шт.',
+                'quantity': '56.000',
+                'attributes': {'Марка': 'A500C', 'Диаметр': '12'},
+                'attributeUnits': {'Диаметр': 'мм'},
+                'balances': [
+                  {
+                    'quantity': '56.000',
+                    'warehouse': {'number': 'WH-01'},
+                  },
+                ],
+                '_count': {},
+                'receipts': [],
+              },
+              {
+                'id': 'item-rebar-2',
+                'name': 'Арматура A240',
+                'unit': 'шт.',
+                'quantity': '24.000',
+                'attributes': {
+                  'Марка': 'A240',
+                  'Стандарт': 'СТБ 1704-2012',
+                  'Диаметр': '10',
+                },
+                'attributeUnits': {'Диаметр': 'мм'},
+                'balances': [],
+                '_count': {},
+                'receipts': [],
+              },
+            ],
+            '/stock/overview' => {
+              'positions': 12,
+              'unitTotals': [
+                {'unit': 'шт.', 'quantity': '224'},
+              ],
+              'movementCountThisMonth': 28,
+              'problemItemCount': 2,
+              'movements': [
+                {
+                  'id': 'movement-1',
+                  'type': 'RECEIPT',
+                  'occurredAt': '2026-12-29T10:24:00.000Z',
+                  'itemName': 'Арматура A500C',
+                  'categoryName': 'Арматура',
+                  'quantity': '56',
+                  'unit': 'шт.',
+                  'warehouseNumber': 'WH-01',
+                  'documentNumber': 'ПН № 1523',
+                },
+                {
+                  'id': 'movement-2',
+                  'type': 'ISSUE',
+                  'occurredAt': '2026-12-28T14:17:00.000Z',
+                  'itemName': 'Арматура A240',
+                  'categoryName': 'Арматура',
+                  'quantity': '8',
+                  'unit': 'шт.',
+                  'warehouseNumber': 'WH-01',
+                  'documentNumber': 'ТТН № 2233',
+                },
+              ],
+            },
+            _ => [],
+          };
+          return http.Response(
+            jsonEncode(response),
+            200,
+            headers: {'content-type': 'application/json; charset=utf-8'},
+          );
+        }),
+      );
+
+      await tester.pumpWidget(
+        MaterialApp(
+          home: Scaffold(
+            body: StockPage(
+              authService: authService,
+              canWrite: false,
+              canOperate: true,
+            ),
+          ),
+        ),
+      );
+      await tester.pumpAndSettle();
+
+      expect(find.text('Категории материалов'), findsOneWidget);
+      expect(find.text('Позиции на складе'), findsOneWidget);
+      expect(find.text('Общий остаток'), findsOneWidget);
+      expect(find.text('Движений за месяц'), findsOneWidget);
+      expect(find.text('Нет остатка'), findsOneWidget);
+      expect(find.text('224 шт.'), findsOneWidget);
+      expect(find.text('Марка'), findsOneWidget);
+      expect(find.text('Стандарт'), findsOneWidget);
+      expect(find.text('Диаметр'), findsOneWidget);
+      expect(find.text('Последние складские операции'), findsOneWidget);
+      expect(find.text('ПН № 1523'), findsOneWidget);
+      expect(find.text('ТТН № 2233'), findsOneWidget);
+      expect(find.text('Отгрузка / Списание'), findsNothing);
+      await tester.enterText(
+        find.byKey(const ValueKey('inventory-search')),
+        'A500C',
+      );
+      await tester.pumpAndSettle();
+      expect(find.text('Стандарт'), findsOneWidget);
+      expect(find.text('Арматура A500C'), findsOneWidget);
+    },
+  );
+
+  testWidgets('shows category picker and stock cards on mobile', (
+    tester,
+  ) async {
+    tester.view.devicePixelRatio = 1;
+    tester.view.physicalSize = const Size(390, 844);
+    addTearDown(tester.view.resetDevicePixelRatio);
+    addTearDown(tester.view.resetPhysicalSize);
+    final authService = AuthService(
+      client: MockClient((request) async {
+        final response = switch (request.url.path) {
+          '/stock/categories' => [
+            {
+              'id': 'category-rebar',
+              'name': 'Арматура',
+              '_count': {'items': 1},
+            },
+          ],
+          '/stock/categories/category-rebar/items' => [
+            {
+              'id': 'item-rebar-1',
+              'name': 'Арматура A500C',
+              'unit': 'шт.',
+              'quantity': '56.000',
+              'attributes': {'Диаметр': '12'},
+              'attributeUnits': {'Диаметр': 'мм'},
+              'balances': [],
+              '_count': {},
+              'receipts': [],
+            },
+          ],
+          '/stock/overview' => {
+            'positions': 1,
+            'unitTotals': [
+              {'unit': 'шт.', 'quantity': '56'},
+            ],
+            'movementCountThisMonth': 0,
+            'problemItemCount': 0,
+            'movements': [],
+          },
+          _ => [],
+        };
+        return http.Response(
+          jsonEncode(response),
+          200,
+          headers: {'content-type': 'application/json; charset=utf-8'},
+        );
+      }),
+    );
+
+    await tester.pumpWidget(
+      MaterialApp(
+        home: Scaffold(
+          body: StockPage(authService: authService, canWrite: false),
+        ),
+      ),
+    );
+    await tester.pumpAndSettle();
+
+    expect(find.text('Арматура A500C'), findsOneWidget);
+    expect(find.byType(DataTable), findsNothing);
+    await tester.tap(find.byTooltip('Показать категории'));
+    await tester.pumpAndSettle();
+    expect(find.text('Поиск категорий'), findsOneWidget);
+    expect(find.text('Арматура'), findsOneWidget);
+  });
+
   testWidgets('loads MBP items and employees from decoded API lists', (
     tester,
   ) async {
@@ -545,7 +739,7 @@ void main() {
     'keeps receipt open and preserves values after server validation',
     (tester) async {
       tester.view.devicePixelRatio = 1;
-      tester.view.physicalSize = const Size(1600, 1200);
+      tester.view.physicalSize = const Size(1920, 1080);
       addTearDown(tester.view.resetDevicePixelRatio);
       addTearDown(tester.view.resetPhysicalSize);
       var receiptRequests = 0;
@@ -599,13 +793,42 @@ void main() {
       await tester.tap(find.byTooltip('Оформить приемку'));
       await tester.pumpAndSettle();
 
+      final receiptScroll = find.descendant(
+        of: find.byType(AlertDialog),
+        matching: find.byWidgetPredicate(
+          (widget) =>
+              widget is Scrollable &&
+              widget.axisDirection == AxisDirection.down,
+        ),
+      );
+      expect(receiptScroll, findsOneWidget);
+      expect(
+        tester.state<ScrollableState>(receiptScroll).position.maxScrollExtent,
+        0,
+      );
+      await tester.tap(find.byTooltip('Копировать позицию'));
+      await tester.pumpAndSettle();
+      expect(
+        tester.state<ScrollableState>(receiptScroll).position.maxScrollExtent,
+        greaterThan(0),
+      );
+      await tester.tap(find.byTooltip('Удалить позицию').last);
+      await tester.pumpAndSettle();
+      expect(
+        tester.state<ScrollableState>(receiptScroll).position.maxScrollExtent,
+        0,
+      );
+
       expect(find.text('Добавить позицию').first, findsOneWidget);
       expect(find.byTooltip('Добавить категорию'), findsNothing);
-      final nameField = find.widgetWithText(
-        TextFormField,
-        'Наименование товара',
+      final nameField = find.ancestor(
+        of: find.text('Наименование товара *'),
+        matching: find.byType(TextFormField),
       );
-      final quantityField = find.widgetWithText(TextFormField, 'Количество');
+      final quantityField = find.ancestor(
+        of: find.text('Количество *'),
+        matching: find.byType(TextFormField),
+      );
       final markField = find.byWidgetPredicate(
         (widget) =>
             widget is TextField &&

@@ -15,6 +15,7 @@
     "db:seed": "prisma db seed --config prisma7.config.ts",
     "start": "pnpm run db:migrate && nest start",
     "start:dev": "pnpm run prisma:generate && pnpm run db:migrate && nest start --watch",
+    "start:dev:tunnel": "pnpm run prisma:generate && nest start --watch",
     "start:debug": "pnpm run prisma:generate && pnpm run db:migrate && nest start --debug --watch",
     "start:prod": "pnpm run db:migrate && node dist/main",
     "lint": "oxlint --type-aware src/ test/",

@@ -45,6 +45,12 @@ pnpm exec prisma migrate dev --name describe_change --config prisma7.config.ts
 
 The next backend start applies that migration automatically. Starting the app does not infer migrations from uncommitted schema changes.
 
+## Local development through the server SSH tunnel
+
+Start `scripts/start-db-tunnel.ps1` from the repository root and keep its PowerShell window open. The tunnel forwards local `127.0.0.1:15432` to PostgreSQL on the server at `127.0.0.1:5432`. Configure the local `backend/.env` with the forwarded address; `.env.example` shows the expected URL shape. The backend container on the server should instead use the PostgreSQL Compose service name and port, for example `postgres:5432`.
+
+The usual `start:dev` command runs `prisma migrate deploy` before starting. For a database shared with MVP, start the local backend with `pnpm run start:dev:tunnel`; it generates the Prisma client and starts watch mode without applying migrations. Do not run `start:dev`, `start`, `db:migrate`, or `migrate dev` against the shared MVP database unless you intentionally reviewed and approved the pending migrations. Prefer a separate development database.
+
 ## Authentication configuration
 
 Set `JWT_SECRET` to a randomly generated secret before starting the backend. For production, also set `CORS_ORIGINS` to a comma-separated list of exact frontend origins. Without `CORS_ORIGINS`, only localhost origins are allowed.
